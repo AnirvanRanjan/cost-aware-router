@@ -390,7 +390,8 @@ function ruler(d) {
     `<div class="tick tau" style="left:50%"></div><div class="lab tau" style="left:50%">τ* ${tau.toFixed(2)}</div>` +
     `<div class="marker ${d.route}" id="marker" style="left:${d.route === "local" ? 0 : 100}%"></div>`;
   requestAnimationFrame(() => requestAnimationFrame(() => { $("marker").style.left = x(d.score) + "%"; }));
-  const off = d.score > 8 * tau ? " (off the scale)" : d.score < tau / 8 ? " (off the scale)" : "";
+  const off = d.score <= 0 ? " (below zero: the frontier is not expected to do any better here)"
+            : d.score > 8 * tau || d.score < tau / 8 ? " (off the scale)" : "";
   $("rulerCap").innerHTML = `Score <b class="num">${d.score.toFixed(2)}</b>${off}: predicted quality lost by staying local, ` +
     `per unit of frontier cost (log scale). Hatched side: kept on the Mac.`;
 }
