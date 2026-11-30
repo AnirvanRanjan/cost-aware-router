@@ -1,7 +1,7 @@
 # Every task, from here to the defence
 
 The project ends with **the router working live on a Mac**. This file lists every task with its
-status. Updated 2026-11-01, after Track B (Qwen's answers) came back from the H100.
+status. Updated 2026-11-30: the build is finished; what is left is the defence.
 
 Owners: **A** Data (Ani) · **B** Features & router (HSID007) · **C** Evaluation & statistics
 (Sarthak, SjScripter) · **D** Systems & demo (kartiken07, has the M2). **All** = whole team.
@@ -32,6 +32,13 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 
 | Who | Do this now | Why it can't wait |
 |---|---|---|
+| **All** | Dry run 2 on a projector (Tue 1 Dec). Rehearse your deck section in your own words; practise viva answers out loud. | The defence is what's left |
+| **A** · Ani | Get the UPES template, page limit and deadline from Dr. Ayush Kumar Aggarwal, then `python scripts/build_report.py --reference-doc <template>.docx`. Front matter is complete (SAP IDs, mentor). | Decides the final format |
+| **B** · HSID | Ch. 4 declaration: say AI helped *draft and refine* the text (it still says "exclusively for editorial phrasing"). Rehearse deck section B. | Integrity statement must be accurate |
+| **C** · Sarthak | Read and reword deck section C and `notes/lane_c_viva_prep.md`; rehearse. | — |
+| **D** · Kartiken | Ch. 6 §6.5 ✅ own words, preflight PASS on the new page ✅ (2026-11-27). Confirm the backup video was re-recorded with the new page. Soak test stays as run (free tier, throttled). | — |
+
+---|---|---|
 | **All** | Final numbers locked 2026-11-23 (41.3% M1 / 28.4% M2 / 29.5% one-answer / 2.1% question-only). Each lane: cut your slides to 3–4, finish viva notes, send dry-run dates. | Presentation is the critical path |
 | **A** · Ani | Ch. 1 declaration ✅, cost-model attribution ✅, combined deck ✅, merged report draft ✅. Still: get the UPES template, page limit and deadline from the guide; fill guide name + SAP IDs in `thesis/00_front_matter.md`. | The template decides the final format |
 | **B** · HSID | Ch. 4 merged. Declaration: say AI helped *draft and refine* (as ch. 5); own-words pass; slides to 3–4. | — |
@@ -102,16 +109,16 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 | T46 | D | Offline mode: fill the cache with frontier answers for the demo and replay sets | ✅ after the 2026-11-19 soak (48 frontier + 234 local rows): all 24 demo-set questions answer with `--offline`; replay queries throttled by the 20/day cap were not cached |
 | T47 | D | One-hour soak test on the M2: memory, first-token latency, throttling → `notes/demo_perf.md` | 🔶 2026-11-21 re-run with the fixed script: 1010 queries, 553 answered, cache/live split, phys_footprint 0.15→11.00 GB, savings **63.3%** (answered only) — but the frontier arm was still free-tier capped (**457× HTTP 429**; `quotaId` FreeTier, 20/day on 11-21, 5/min on 11-22) so **billing is still off**; clean re-run pending (`notes/demo_perf.md`) |
 | T48 | All | Backup video of the full demo | ✅ recorded offline on the M2 (2026-11-23); keep a copy in the shared drive and on a USB stick |
-| T49 | All | Two timed dry runs, one on a projector | 🔶 scheduled: Fri 27 Nov (laptop), Tue 1 Dec (projector) — `notes/demo_video_script.md` |
+| T49 | All | Two timed dry runs, one on a projector | 🔶 run 1 Fri 27 Nov (laptop); run 2 Tue 1 Dec (projector) — `notes/demo_video_script.md` |
 
 ## Report and defence
 
 | ID | Owner | Task | Status |
 |---|---|---|---|
 | T50 | A | Chapter 3, Data (`thesis/03_data.md`) | ✅ own wording (2026-11-19) |
-| T51 | B | Chapter 4, Features, router, ablation, cascade | ✅ merged; declaration wording to fix |
+| T51 | B | Chapter 4, Features, router, ablation, cascade | 🔶 merged; declaration wording still to fix (HSID) |
 | T52 | C | Chapter 5, Cost model, thresholds, guarantees, results (`thesis/05_results.md`) | ✅ merged with locked numbers |
-| T53 | D | Chapter 6, Local inference, the GPU run, serving, demo performance | 🔶 draft in `thesis/06_system.md`; facts updated 2026-11-21 (demo set 24/24, T44 replay, sklearn pin, soak marked PENDING T47 re-run, chapter commands re-run); needs Kartiken's own wording |
+| T53 | D | Chapter 6, Local inference, the GPU run, serving, demo performance | ✅ merged; §6.5 in Kartiken's own words and preflight PASS for the redesigned page (2026-11-28). Soak test (T47) left as run: free tier, throttled |
 | T54 | A | Ch. 1, 2, 3, 7, 8 in own words ✅, final numbers ✅; merge all chapters into the UPES template | 🔶 merged draft: `python scripts/build_report.py` → `thesis/build/report.docx` (front matter, abstract, 8 chapters, references, page breaks; common UPES layout). Re-run with `--reference-doc` when the official template arrives; fill guide name and SAP IDs in `thesis/00_front_matter.md` |
 | T55 | D | Reproducibility: one command per figure, tested on a fresh clone. scikit-learn pinned to 1.8.0 in `requirements.txt`: the release router and tau* 8.2187 came from 1.8.0; a 1.9.1 refit certifies 48.3% vs 41.3% (`notes/d15_demo_router.md`) | ✅ fresh-clone repro verified 2026-11-21 (Python 3.13.2, sklearn 1.8.0): bundle tau* 8.21873510404553, T41 100%, `17_t60_seed_free_wsr` 41.3% [39.0, 43.5], demo set 24/24 — README "Reproduce the headline and the demo" |
 | T56 | All | Slides | 🔶 combined deck `slides/cost_aware_router_deck.pptx` (27 slides, built by `node slides/build_deck.js`; speaker notes cite sources). Lane notes: `notes/lane_{a,b,c,d}_presentation_slides.md`. Each presenter: rehearse own section, send changes to Ani |
@@ -123,10 +130,8 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 ## Order of work from here
 
 ```
-Now          T41 + serve.py cascade (B, D) · predictions to release (B) · T28 lock (C) · tok/s (D) · own wording (A)
-Next 1–2 wk  T37 → T41 → T42/T43 on the M2 → T45 re-check → T46
-Then         T27, T28 (numbers locked) · T47 · chapters 4–6
-Last         T48 video · T49 dry runs · T56 slides · T57 viva prep · T54 merge
+Done         build, certification, numbers locked (T28), demo 24/24, replay 200/200, deck, report draft
+Left         T49 dry run 2 · T57 viva practice · T51 declaration (B) · T54 final format (UPES template)
 ```
 
 **Critical path to the demo:** T61 ✅ → T41 + `serve.py` cascade (B, D) → T42/T43 on the M2 (D) → T45 (A) → T46 → T48.

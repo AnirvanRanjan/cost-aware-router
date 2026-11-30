@@ -295,37 +295,40 @@ python scripts/serve_demo.py --fake       # no models: check the UI anywhere
 
 Then open **`http://127.0.0.1:8000`**.
 
-- **Routing decision per query:** ŝ_S, ŝ_L and Δ̂ against τ\*, and where the query went.
-- **Streaming answers** over server-sent events.
-- **Cost and latency:** first-token and total time, this query's estimated cost, and money saved so
-  far versus sending everything to the frontier model (priced at list rates even on a free tier).
+The page shows, for every question: a timed list of steps; what the router saw (Qwen's probability
+for each option on multiple choice, or its three sampled answers on arithmetic and free-form
+questions); the router's score on a ruler against τ\*; the streamed answer; and a per-question cost
+table with the running saving against always-frontier (frontier priced at list rates even on a free
+tier). Free-form questions are answered but tagged "not certified". Light theme by default (projector),
+dark one click away.
 
-Before a demo, run `python scripts/check_demo_set.py`. The current interim router sends most short,
-everyday questions to the frontier (`notes/demo_set_check.md`); the Qwen-trained / cascade router is
-meant to fix that.
+Before a demo, run `python scripts/20_demo_preflight.py`: it checks scikit-learn 1.8.0, the bundle
+(`cascade_t61_3sample`, τ\* 8.2187), the MLX memory cap, and routes all 24 demo questions offline. It
+must print PASS (24/24 on the M2, 2026-11-27).
 
 ---
 
-## Key Experimental Results (interim)
+## Key Experimental Results
 
-Headline pool (**MMLU, GSM8K, ARC-Challenge, Winogrande**), S = Mixtral-8x7B, L = GPT-4, τ\* chosen
-on cal with the WSR bound, target PGR ≥ 0.95, δ = 0.05, test split used once
-(`notes/threshold_report.md`, `notes/cascade_report.md`):
+**Headline pair, Qwen3.5-4B vs GPT-4** (Track B test split, n = 4,707; rule v2; τ\* chosen on cal with
+the seed-free WSR bound; target PGR ≥ 0.95, δ = 0.05; test split used once — thesis Table 5.1,
+`notes/t27_t28_locked_numbers.md`):
 
-| Router | What it sees | Rule | PGR on test [95% CI] | Certified savings [95% CI] |
-|:---|:---|:---:|:---:|:---:|
-| `f0_logreg` | query: heuristics | v1 | 96.6% [95.3, 97.8] | **3.9%** [3.4, 4.4] |
-| `f1_logreg` | query: TF-IDF | v1 | 96.9% [95.5, 98.1] | **2.7%** [2.3, 3.0] |
-| `two_head_mlp` † | query: F2 embeddings + F0 | v2 | 96.3% [95.2, 97.5] | **9.4%** [7.8, 10.9] |
-| `cascade_answer` | + Mixtral's answer | v1 | 97.2% [96.1, 98.3] | **8.4%** [7.2, 9.7] |
-| `cascade_answer+2nd` | + agreement with Yi-34B | v1 | 97.9% [96.8, 98.9] | **26.0%** [24.2, 27.9] |
+| Router | What it sees | τ\* | Frontier calls | PGR on test | Certified saving (M1) [95% CI] | M2 |
+|:---|:---|--:|--:|--:|:---:|--:|
+| `query_f2` | question text | 9.8934 | 98.1% | 98.6% | **2.1%** [1.5, 2.7] | 2.0% |
+| cascade, 1 answer | + Qwen's answer and confidence | 13.6310 | 67.9% | 98.4% | **29.5%** [27.8, 31.5] | 24.7% |
+| **cascade, 3 answers** (demo) | + agreement of 3 answers / option probability | **8.2187** | **75.9%** | **102.8%** | **41.3%** [39.0, 43.5] | **28.4%** |
 
-† τ\* grid taken from cal, because those predictions had no train rows; re-run pending.
+Read off the test curve (no guarantee) the same router reaches 78.9% (4.7×); with the guarantee it is
+41.3% (1.7×).
 
-> **Takeaway:** routing from the question text alone saves little on this pair; a perfect router would
-> send only 22% of questions to GPT-4, the best query-only router about 89%. Letting the router see
-> the small model's answer and a second opinion triples the certified saving. The 2–5× target is not
-> reached yet; the Qwen pair and Qwen's self-agreement are the next test.
+**Development pair, Mixtral-8x7B vs GPT-4** (RouterBench answers): the best question-only router,
+`two_head_mlp`, certifies **9.4%** [7.8, 10.9] at PGR 96.3% (`notes/threshold_report.md`).
+
+> **Takeaway:** routing from the question text alone saves little when the models are close; letting
+> the router see the small model's own answers is what works (2.1% → 41.3% certified). The 2–5× target
+> is reached on the test curve but not under the guarantee (see thesis ch. 7).
 
 ---
 
