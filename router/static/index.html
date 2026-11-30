@@ -5,263 +5,335 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cost-Aware Router</title>
 <style>
-  /* Written to read like a figure from the thesis, not a product page: paper, ink, one rule weight,
-     numbers in monospace. No web fonts, no images: the demo must work with Wi-Fi off.
-     Light is the default (projectors); "dark" is the same layout in reverse. */
-  :root, :root[data-theme="light"] {
-    --paper: #f5f2ea; --sheet: #fbf9f4; --ink: #1c1b19; --muted: #6b665c; --faint: #9a9488;
-    --rule: #d9d3c5; --rule2: #bdb6a6;
-    --local: #2f6b3f; --frontier: #a2402a; --mark: #1c1b19; --hl: #ede6d3;
+  /* Dark, quiet, one accent per route: Qwen purple = answered on this laptop, orange = sent to the
+     paid API. The pictures are drawn as dot matrices on <canvas>. No web fonts, no images, no network:
+     the demo must work with Wi-Fi off. "light" is the projector fallback. */
+  :root, :root[data-theme="dark"] {
+    --bg: #09090b; --panel: #111114; --panel2: #16161a; --line: #232329; --line2: #303038;
+    --fg: #ececee; --text: #c9c9cf; --muted: #8b8b94; --faint: #5d5d66;
+    --local: #8b7cff; --local-rgb: 139, 124, 255;          /* Qwen purple */
+    --frontier: #ff8a3d; --frontier-rgb: 255, 138, 61;     /* API orange */
+    --router-rgb: 214, 214, 224;
+    --btn: #26262b; --btn-hover: #303036;
+    --blend: lighter;
   }
-  :root[data-theme="dark"] {
-    --paper: #171614; --sheet: #1d1c19; --ink: #ebe7dd; --muted: #a39d90; --faint: #6f6a60;
-    --rule: #34322d; --rule2: #4a4740;
-    --local: #7fb98a; --frontier: #e08a6f; --mark: #ebe7dd; --hl: #2a2823;
+  :root[data-theme="light"] {
+    --bg: #f5f5f3; --panel: #ffffff; --panel2: #f0f0ee; --line: #e1e1dc; --line2: #cfcfc8;
+    --fg: #121214; --text: #2c2c31; --muted: #66666e; --faint: #9a9aa2;
+    --local: #5b49e0; --local-rgb: 91, 73, 224;
+    --frontier: #e2620f; --frontier-rgb: 226, 98, 15;
+    --router-rgb: 70, 70, 82;
+    --btn: #18181b; --btn-hover: #2a2a2f;
+    --blend: source-over;
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   html, body { overflow-x: hidden; }
-  body { margin: 0; background: var(--paper); color: var(--ink);
-         font: 17px/1.55 Charter, "Iowan Old Style", "Bitstream Charter", Georgia, "Times New Roman", serif; }
-  .mono, code, .num { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .86em; }
-  .num { font-variant-numeric: tabular-nums; }
-  .sc { font: 600 11.5px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .08em;
-        text-transform: uppercase; color: var(--muted); }
-  a, .link { color: inherit; text-decoration: underline; text-decoration-color: var(--rule2);
-             text-underline-offset: 3px; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
-  a:hover, .link:hover { text-decoration-color: var(--ink); }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Inter, "Segoe UI", Arial, sans-serif;
+         -webkit-font-smoothing: antialiased; }
+  .num, code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+  @media (max-width: 700px) { .wrap { padding: 0 16px; } }
+  .p { color: var(--local); } .o { color: var(--frontier); }
+  :root:not([data-theme="light"]) h1 .p { text-shadow: 0 0 18px rgba(var(--local-rgb), .45); }
+  :root:not([data-theme="light"]) h1 .o { text-shadow: 0 0 18px rgba(var(--frontier-rgb), .4); }
 
-  main { max-width: 1240px; margin: 0 auto; padding: 36px 32px 64px; }
-  @media (max-width: 700px) { main { padding: 20px 16px 48px; } }
+  /* nav */
+  nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 72px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--fg); font-weight: 600; letter-spacing: -.01em; }
+  .brand svg { width: 28px; height: 24px; }
+  .links { display: flex; gap: 34px; }
+  .links a { color: var(--muted); text-decoration: none; font-size: 15px; }
+  .links a:hover { color: var(--fg); }
+  .pills { display: flex; gap: 8px; align-items: center; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px;
+          background: var(--btn); color: #f2f2f4; font-size: 13px; white-space: nowrap; }
+  .pill .num { font-size: 12.5px; }
+  .led { width: 7px; height: 7px; border-radius: 50%; background: var(--local); box-shadow: 0 0 10px rgba(var(--local-rgb), .8); }
+  .led.off { background: var(--frontier); box-shadow: 0 0 10px rgba(var(--frontier-rgb), .8); }
+  @media (max-width: 900px) { .links { display: none; } }
+  @media (max-width: 560px) { .pill.tau { display: none; } }
 
-  /* masthead */
-  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 24px; flex-wrap: wrap;
-           border-bottom: 2px solid var(--ink); padding-bottom: 12px; }
-  h1 { font-size: 34px; line-height: 1.1; margin: 0; font-weight: 700; letter-spacing: -.005em; }
-  .dek { color: var(--muted); margin: 6px 0 0; font-size: 16px; max-width: 62ch; }
-  .status { text-align: right; font-size: 13px; color: var(--muted); line-height: 1.7; }
-  .status b { color: var(--ink); font-weight: 600; }
-  .dotst { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--local);
-           margin-right: 6px; vertical-align: 1px; }
-  .dotst.off { background: var(--frontier); }
-  @media (max-width: 700px) { .status { text-align: left; } h1 { font-size: 28px; } }
+  /* hero */
+  .hero { text-align: center; padding: 64px 0 8px; }
+  h1 { margin: 0; color: var(--fg); font-weight: 500; letter-spacing: -.035em; line-height: 1.02;
+       font-size: clamp(40px, 6.4vw, 84px); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Inter, Arial, sans-serif; }
+  .sub { max-width: 760px; margin: 26px auto 0; font-size: clamp(16px, 1.6vw, 20px); color: var(--text); line-height: 1.5; }
+  .ctas { display: flex; gap: 12px; justify-content: center; margin-top: 34px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; height: 48px; padding: 0 26px; border-radius: 999px; border: 0;
+         background: var(--btn); color: #f2f2f4; font: inherit; font-size: 16px; cursor: pointer; text-decoration: none; }
+  .btn:hover { background: var(--btn-hover); }
+  .btn.ghost { background: transparent; color: var(--fg); }
+  .btn.ghost:hover { background: var(--panel2); }
 
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; margin-top: 28px; }
-  @media (max-width: 980px) { .cols { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
+  .scene { position: relative; margin-top: 40px; }
+  .scene canvas { display: block; width: 100%; height: 100%; }
+  .hero .scene { height: clamp(170px, 30vw, 380px); }
+  .labels { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin-top: 4px; }
+  .labels b { display: block; color: var(--fg); font-weight: 500; font-size: 15px; }
+  .labels span { color: var(--muted); font-size: 13px; }
+  @media (max-width: 600px) { .labels span { display: none; } .labels b { font-size: 13px; } }
 
-  section + section { margin-top: 30px; }
-  h2 { margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
-       border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
-  h2 .sc { color: var(--ink); }
-  h2 .aside { font-size: 13px; color: var(--muted); font-weight: 400; }
+  .strip { display: flex; align-items: center; gap: 24px 48px; flex-wrap: wrap; justify-content: space-between;
+           padding: 36px 0 30px; margin-top: 28px; border-bottom: 1px solid var(--line); }
+  .strip p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.35; max-width: 220px; }
+  .strip p b { color: var(--fg); font-weight: 500; }
+  .marks { display: flex; gap: 20px 52px; flex-wrap: wrap; align-items: center; }
+  .marks span { color: #77777f; font-size: 26px; font-weight: 600; letter-spacing: .02em; }
+  :root[data-theme="light"] .marks span { color: #a3a3a9; }
 
-  /* question */
-  form { display: grid; grid-template-columns: minmax(0, 1fr) auto; border: 1px solid var(--rule2); background: var(--sheet); }
-  textarea { min-width: 0; min-height: 84px; resize: vertical; border: 0; padding: 14px 16px; background: transparent;
-             color: var(--ink); font: inherit; font-size: 18px; outline: none; }
-  form:focus-within { border-color: var(--ink); }
-  button.ask { border: 0; border-left: 1px solid var(--rule2); background: var(--ink); color: var(--paper);
-               font: 600 15px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; padding: 0 26px; cursor: pointer; }
-  button.ask:disabled { opacity: .45; cursor: default; }
+  /* demo */
+  .demo { padding: 56px 0 24px; }
+  .demo-head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+  h2 { margin: 0; color: var(--fg); font-weight: 500; letter-spacing: -.02em; font-size: clamp(26px, 3vw, 38px); }
+  .demo-head p { margin: 0; color: var(--muted); max-width: 520px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+  @media (max-width: 1000px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .card + .card { margin-top: 20px; }
+  .cap { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 14px;
+         font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+  .cap b { color: var(--fg); font-weight: 600; }
+  .cap span { text-transform: none; letter-spacing: 0; font-size: 13px; }
 
-  details.picker { margin-top: 14px; border-bottom: 1px solid var(--rule); }
-  details.picker summary { cursor: pointer; list-style: none; padding: 8px 0; font-size: 15px; color: var(--muted); }
+  form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end;
+         background: var(--panel2); border: 1px solid var(--line2); border-radius: 14px; padding: 10px; }
+  form:focus-within { border-color: rgba(var(--local-rgb), .7); }
+  textarea { min-width: 0; min-height: 76px; resize: vertical; border: 0; outline: none; background: transparent;
+             color: var(--fg); font: inherit; font-size: 17px; padding: 6px 8px; }
+  textarea::placeholder { color: var(--faint); }
+  #go { height: 44px; }
+  #go:disabled { opacity: .45; cursor: default; }
+
+  details.picker { margin-top: 12px; }
+  details.picker summary { cursor: pointer; list-style: none; color: var(--muted); font-size: 14px; padding: 4px 2px; }
   details.picker summary::-webkit-details-marker { display: none; }
-  details.picker summary::before { content: "+"; display: inline-block; width: 16px; font-family: ui-monospace, Menlo, monospace; }
-  details.picker[open] summary::before { content: "−"; }
-  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 28px; padding-bottom: 12px; }
-  .group h3 { margin: 10px 0 4px; }
-  .group button { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left;
-                  background: none; border: 0; border-top: 1px dotted var(--rule); padding: 5px 0; cursor: pointer;
-                  color: var(--ink); font: inherit; font-size: 14px; line-height: 1.35; }
-  .group button:hover { background: var(--hl); }
+  details.picker summary::before { content: "+"; display: inline-block; width: 18px; color: var(--faint); }
+  details.picker[open] summary::before { content: "–"; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 24px; padding: 8px 0 4px; }
+  .group h3 { margin: 10px 0 4px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .group button { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left; border: 0;
+                  border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; padding: 6px 8px; cursor: pointer; }
+  .group button:hover { background: var(--panel2); color: var(--fg); }
   .group button code { color: var(--faint); font-size: 12px; padding-top: 2px; }
   .group button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* trace */
+  .live { height: 200px; margin: -4px -8px 6px; }
+  .live-labels { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+
   ol.trace { list-style: none; margin: 0; padding: 0; font-size: 15px; }
-  ol.trace li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; padding: 5px 0;
-                border-bottom: 1px dotted var(--rule); animation: in .25s ease-out both; }
-  ol.trace li .t { color: var(--faint); text-align: right; }
-  ol.trace li.wait .what::after { content: "▍"; margin-left: 2px; animation: blink 1s steps(1) infinite; color: var(--muted); }
-  ol.trace .empty { display: block; color: var(--faint); font-style: italic; border: 0; }
-  @keyframes in { from { opacity: 0; transform: translateY(2px); } }
+  ol.trace li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--line);
+                animation: in .25s ease-out both; }
+  ol.trace li .t { color: var(--faint); text-align: right; font-size: 13px; padding-top: 1px; }
+  ol.trace li.wait .what::after { content: "▍"; margin-left: 3px; animation: blink 1s steps(1) infinite; color: var(--muted); }
+  ol.trace .empty { display: block; color: var(--faint); border: 0; }
+  @keyframes in { from { opacity: 0; transform: translateY(3px); } }
   @keyframes blink { 50% { opacity: 0; } }
 
-  /* the decision */
-  .verdict { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: baseline; padding: 16px 0 4px; }
-  .verdict .where { font-size: 26px; font-weight: 700; line-height: 1.2; }
-  .verdict .where.local { color: var(--local); } .verdict .where.frontier { color: var(--frontier); }
-  .verdict .cost { text-align: right; color: var(--muted); }
-  .verdict .why { grid-column: 1 / -1; color: var(--muted); font-size: 15px; }
-  @media (max-width: 700px) { .verdict { grid-template-columns: minmax(0, 1fr); } .verdict .cost { text-align: left; } }
-  .flag { font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .06em; text-transform: uppercase;
-          border: 1px solid currentColor; padding: 3px 5px 2px; margin-left: 8px; vertical-align: 2px; white-space: nowrap; }
-  .flag.cert { color: var(--local); } .flag.uncert { color: var(--frontier); } .flag.forced { color: var(--muted); }
+  .verdict { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: baseline; padding: 20px 0 4px; }
+  .where { color: var(--fg); font-size: clamp(24px, 2.6vw, 32px); font-weight: 500; letter-spacing: -.02em; }
+  .where.local { color: var(--local); } .where.frontier { color: var(--frontier); }
+  .qcost { color: var(--muted); font-size: 14px; text-align: right; }
+  .why { grid-column: 1 / -1; color: var(--muted); font-size: 14.5px; }
+  @media (max-width: 700px) { .verdict { grid-template-columns: minmax(0, 1fr); } .qcost { text-align: left; } }
+  .flag { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 12px;
+          border: 1px solid var(--line2); color: var(--text); vertical-align: 1px; }
+  .flag.uncert { border-style: dashed; color: var(--muted); }
 
-  .fig { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 14px; }
-  @media (max-width: 700px) { .fig { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
-  .figcap { font-size: 13px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
-
-  /* evidence: what Qwen said, k times, or its option probabilities */
-  .samples { display: flex; gap: 8px; flex-wrap: wrap; }
-  .samples .s { min-width: 64px; border: 1px solid var(--rule2); padding: 8px 10px 6px; background: var(--sheet);
-                animation: in .25s ease-out both; }
-  .samples .s small { display: block; font: 11px/1 ui-monospace, Menlo, monospace; color: var(--faint); margin-bottom: 5px; }
-  .samples .s b { font: 600 18px/1.2 ui-monospace, "SF Mono", Menlo, monospace; display: block;
+  .fig { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 18px; }
+  @media (max-width: 700px) { .fig { grid-template-columns: minmax(0, 1fr); gap: 22px; } }
+  .figtitle { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .figcap { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+  .samples { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .samples .s { min-width: 70px; border: 1px solid var(--line2); border-radius: 10px; padding: 8px 12px 7px; background: var(--panel2);
+                animation: in .3s ease-out both; }
+  .samples .s small { display: block; font-size: 11px; color: var(--faint); margin-bottom: 4px; }
+  .samples .s b { font: 600 19px/1.2 ui-monospace, "SF Mono", Menlo, monospace; color: var(--fg); display: block;
                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
-  .samples .s.maj { border-color: var(--ink); box-shadow: inset 0 -3px 0 var(--ink); }
-  .opts { display: grid; grid-template-columns: 22px minmax(0, 1fr) 46px; gap: 6px 10px; align-items: center; }
-  .opts .l { font: 600 14px ui-monospace, Menlo, monospace; }
-  .opts .bar { height: 12px; border: 1px solid var(--rule2); background: var(--sheet); }
-  .opts .bar i { display: block; height: 100%; width: 0; background: var(--faint); transition: width .5s ease-out; }
-  .opts .bar.top i { background: var(--ink); }
-  .opts .v { text-align: right; }
+  .samples .s.maj { border-color: rgba(var(--local-rgb), .8); box-shadow: 0 0 0 1px rgba(var(--local-rgb), .35), 0 0 22px rgba(var(--local-rgb), .18); }
+  .opts { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px; gap: 8px 10px; align-items: center; margin-top: 12px; }
+  .opts .l { font: 600 14px ui-monospace, Menlo, monospace; color: var(--fg); }
+  .opts .bar { height: 10px; border-radius: 999px; background: var(--panel2); overflow: hidden; }
+  .opts .bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: rgba(var(--local-rgb), .35);
+                 transition: width .6s cubic-bezier(.2,.7,.2,1); }
+  .opts .bar.top i { background: var(--local); box-shadow: 0 0 14px rgba(var(--local-rgb), .5); }
+  .opts .v { text-align: right; font-size: 13px; color: var(--muted); }
 
-  /* ruler: the router's score against tau* */
-  .ruler { position: relative; height: 58px; margin: 18px 10px 0; }
-  .ruler .axis { position: absolute; left: 0; right: 0; top: 26px; border-top: 1px solid var(--ink); }
-  .ruler .zone { position: absolute; top: 20px; height: 12px; left: 0;
-                 background: repeating-linear-gradient(90deg, transparent 0 5px, var(--rule) 5px 6px); }
-  .ruler .tick { position: absolute; top: 20px; height: 12px; border-left: 1px solid var(--ink); }
-  .ruler .tick.tau { top: 12px; height: 28px; border-left-width: 2px; }
-  .ruler .lab { position: absolute; top: 42px; transform: translateX(-50%); font: 11px ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; }
-  .ruler .lab.tau { color: var(--ink); font-weight: 600; top: -4px; }
-  .ruler .side { position: absolute; top: 42px; font-size: 12px; color: var(--muted); }
-  .ruler .marker { position: absolute; top: 15px; width: 0; height: 0; transform: translateX(-6px);
-                   border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid var(--mark);
-                   transition: left .6s cubic-bezier(.2,.7,.2,1); }
-  .ruler .marker.frontier { border-top-color: var(--frontier); } .ruler .marker.local { border-top-color: var(--local); }
+  .ruler { position: relative; height: 62px; margin: 18px 10px 0; }
+  .ruler .axis { position: absolute; left: 0; right: 0; top: 28px; border-top: 1px solid var(--line2); }
+  .ruler .zone { position: absolute; top: 22px; height: 12px; left: 0; border-radius: 6px 0 0 6px;
+                 background: repeating-linear-gradient(90deg, rgba(var(--local-rgb), .28) 0 2px, transparent 2px 6px); }
+  .ruler .zone.r { left: 50%; right: 0; border-radius: 0 6px 6px 0;
+                   background: repeating-linear-gradient(90deg, rgba(var(--frontier-rgb), .2) 0 2px, transparent 2px 6px); }
+  .ruler .tick { position: absolute; top: 24px; height: 9px; border-left: 1px solid var(--line2); }
+  .ruler .tick.tau { top: 12px; height: 32px; border-left: 2px solid var(--fg); }
+  .ruler .lab { position: absolute; top: 44px; transform: translateX(-50%); font: 11px ui-monospace, Menlo, monospace; color: var(--faint); white-space: nowrap; }
+  .ruler .lab.tau { color: var(--fg); top: -6px; font-weight: 600; }
+  .ruler .marker { position: absolute; top: 18px; width: 12px; height: 20px; margin-left: -6px; border-radius: 6px;
+                   transition: left .7s cubic-bezier(.2,.7,.2,1); }
+  .ruler .marker.local { background: var(--local); box-shadow: 0 0 16px rgba(var(--local-rgb), .7); }
+  .ruler .marker.frontier { background: var(--frontier); box-shadow: 0 0 16px rgba(var(--frontier-rgb), .7); }
 
-  /* the answer */
-  .answer { white-space: pre-wrap; font-size: 18px; line-height: 1.6; min-height: 3em; padding: 2px 0 2px 18px;
-            border-left: 3px solid var(--rule2); margin-top: 6px; overflow-wrap: anywhere; }
+  .answer { white-space: pre-wrap; color: var(--fg); font-size: 18px; line-height: 1.6; min-height: 3em; padding: 4px 0 4px 18px;
+            border-left: 2px solid var(--line2); overflow-wrap: anywhere; }
   .answer.local { border-left-color: var(--local); } .answer.frontier { border-left-color: var(--frontier); }
   .answer.streaming::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--muted); }
-  .answer:empty::before { content: "—"; color: var(--faint); }
-  .meta { display: flex; gap: 6px 22px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .answer:empty::before { content: "Ask a question to see the answer here."; color: var(--faint); font-size: 15px; }
+  .meta { display: flex; gap: 6px 22px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 12px; }
   .err { color: var(--frontier); font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
 
-  /* ledger */
-  .saved { font-size: 46px; line-height: 1; font-weight: 700; letter-spacing: -.01em; margin: 10px 0 6px; font-variant-numeric: lining-nums tabular-nums; }
+  .saved { color: var(--fg); font-size: 52px; line-height: 1; font-weight: 500; letter-spacing: -.03em; margin: 2px 0 8px;
+           font-variant-numeric: tabular-nums; }
+  .savedShare { font-size: 14px; color: var(--muted); }
+  .ledger { max-height: 300px; overflow-y: auto; margin-top: 16px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th { text-align: left; font: 600 11px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .06em; text-transform: uppercase;
-       color: var(--muted); border-bottom: 1px solid var(--ink); padding: 6px 4px; }
-  td { padding: 6px 4px; border-bottom: 1px dotted var(--rule); vertical-align: top; white-space: nowrap; }
+  th { text-align: left; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 600;
+       padding: 6px 4px; border-bottom: 1px solid var(--line2); }
+  td { padding: 8px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--text); }
   td.r, th.r { text-align: right; } td.q { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  tr.new td { animation: hl 1.6s ease-out; }
-  @keyframes hl { from { background: var(--hl); } }
-  tfoot td { border-top: 1px solid var(--ink); border-bottom: 3px double var(--ink); font-weight: 600; }
-  .rt { font: 600 12px ui-monospace, Menlo, monospace; }
-  .rt.local { color: var(--local); } .rt.frontier { color: var(--frontier); }
-  .ledger-scroll { max-height: 320px; overflow-y: auto; }
-  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 14px; margin-top: 12px; }
-  .kv span { color: var(--muted); }
+  tr.new td { animation: hl 1.8s ease-out; }
+  @keyframes hl { from { background: var(--panel2); } }
+  tfoot td { color: var(--fg); border-bottom: 0; border-top: 1px solid var(--line2); font-weight: 600; }
+  .rt { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
+  .rt.local { color: var(--local); background: rgba(var(--local-rgb), .12); }
+  .rt.frontier { color: var(--frontier); background: rgba(var(--frontier-rgb), .12); }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; font-size: 14px; margin-top: 16px; }
+  .kv span { color: var(--muted); } .kv b { color: var(--fg); font-weight: 500; }
+  .note { font-size: 13px; color: var(--faint); margin: 14px 0 0; line-height: 1.45; }
 
-  .result { border: 1px solid var(--ink); padding: 14px 16px 12px; background: var(--sheet); }
-  .result .big { font-size: 30px; font-weight: 700; line-height: 1.1; margin: 4px 0 8px; }
-  .result p { margin: 10px 0 0; font-size: 14px; color: var(--muted); line-height: 1.45; }
-  .result dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 8px 0 0; font-size: 14px; }
-  .result dt { font-family: ui-monospace, Menlo, monospace; font-size: 13px; padding-top: 1px; }
-  .result dd { margin: 0; color: var(--muted); }
+  .result .big { color: var(--fg); font-size: 40px; line-height: 1.05; font-weight: 500; letter-spacing: -.03em; margin: 2px 0 14px; }
+  .result dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: 14px; }
+  .result dt { color: var(--fg); } .result dd { margin: 0; color: var(--muted); }
+  .result p { margin: 16px 0 0; font-size: 13px; color: var(--faint); line-height: 1.5; }
 
-  footer { margin-top: 44px; padding-top: 10px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--faint);
-           display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 26px 0 40px; margin-top: 30px;
+           border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+  footer a, .link { color: var(--muted); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+  footer a:hover, .link:hover { color: var(--fg); }
 
-  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <div>
-      <h1>A cost-aware model router</h1>
-      <p class="dek" id="dek">A small model answers on this laptop. A frontier model is called only when the small one is not sure enough.</p>
+<div class="wrap">
+  <nav>
+    <div class="brand">
+      <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M7 2 13 5.5v7L7 16 1 12.5v-7z" fill="var(--local)"/><path d="M21 8l6 3.5v7L21 22l-6-3.5v-7z" fill="var(--frontier)"/></svg>
+      cost-aware router
     </div>
-    <div class="status" id="status">connecting…</div>
-  </header>
+    <div class="links"><a href="#demo">Demo</a><a href="#how">How it decides</a><a href="#result">Result</a></div>
+    <div class="pills" id="status"><span class="pill"><span class="led"></span>connecting…</span></div>
+  </nav>
 
-  <div class="cols">
-    <div>
-      <section>
-        <h2><span class="sc">1 · Question</span><span class="aside">⌘↵ to ask</span></h2>
-        <form id="f">
-          <textarea id="q" placeholder="Type a question, or pick one of the planned demo questions below."></textarea>
-          <button class="ask" id="go">ASK</button>
-        </form>
-        <details class="picker" id="picker" hidden>
-          <summary>Planned demo questions</summary>
-          <div class="groups" id="groups"></div>
-        </details>
-      </section>
-
-      <section>
-        <h2><span class="sc">2 · What happened</span><span class="aside" id="elapsed"></span></h2>
-        <ol class="trace" id="trace"><li class="empty">Nothing asked yet.</li></ol>
-
-        <div id="decision" hidden>
-          <div class="verdict">
-            <div class="where" id="where"></div>
-            <div class="cost num" id="qcost"></div>
-            <div class="why" id="why"></div>
-          </div>
-          <div class="fig">
-            <div>
-              <div class="sc" id="evTitle">What the router saw</div>
-              <div id="ev" style="margin-top:10px"></div>
-              <div class="figcap" id="evCap"></div>
-            </div>
-            <div id="rulerBox" hidden>
-              <div class="sc">Router score vs. threshold</div>
-              <div class="ruler" id="ruler"></div>
-              <div class="figcap" id="rulerCap"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section>
-        <h2><span class="sc">3 · Answer</span><span class="aside" id="ahead"></span></h2>
-        <div class="answer" id="answer"></div>
-        <div class="meta" id="meta"></div>
-      </section>
+  <section class="hero">
+    <h1><span class="p">Laptop</span> first.<br><span class="o">Frontier</span> only when it counts.</h1>
+    <p class="sub" id="dek">A small model answers on this laptop. A certified router sends a question to the paid frontier model
+      only when the small one is not sure enough of its own answer.</p>
+    <div class="ctas">
+      <a class="btn" href="#demo" id="ctaAsk">Ask a question</a>
+      <a class="btn ghost" href="#result">See the measured result</a>
     </div>
+    <div class="scene"><canvas id="heroCanvas" aria-label="A laptop, a router and the frontier API drawn as dots"></canvas></div>
+    <div class="labels" id="how">
+      <div><b>On this Mac</b><span id="lblLocal">qwen3.5-4b · $0 per question</span></div>
+      <div><b>Router</b><span id="lblRouter">reads how sure Qwen is · ~5 ms</span></div>
+      <div><b>Frontier API</b><span id="lblFront">gemini-3-flash · list price</span></div>
+    </div>
+  </section>
 
-    <aside>
-      <section>
-        <h2><span class="sc">Savings</span><span class="aside" id="nq">0 questions</span></h2>
-        <div class="saved" id="saved">$0</div>
-        <div style="font-size:14px;color:var(--muted)" id="savedShare">saved against sending every question to the frontier</div>
-        <div class="ledger-scroll" style="margin-top:14px">
-          <table>
-            <thead><tr><th>#</th><th>Question</th><th>Route</th><th class="r">Paid</th><th class="r">Frontier</th></tr></thead>
-            <tbody id="rows"></tbody>
-            <tfoot><tr><td></td><td>This page</td><td></td><td class="r num" id="spent">$0</td><td class="r num" id="allf">$0</td></tr></tfoot>
-          </table>
-        </div>
-        <div class="kv">
-          <span>Kept on this Mac / sent out</span><b class="num" id="split">0 / 0</b>
-          <span>Router decision time, p50 / p99</span><b class="num" id="lat">–</b>
-        </div>
-        <p class="figcap">Frontier answers are priced at list rates even on a free tier; local answers cost $0 (cost model M1).
-          “Frontier” is what the same question would have cost if it had been sent there.</p>
-      </section>
+  <div class="strip">
+    <p>Certified on <b>4,707 held-out questions</b> from</p>
+    <div class="marks"><span>MMLU</span><span>GSM8K</span><span>ARC-Challenge</span><span>Winogrande</span></div>
+  </div>
 
-      <section id="certCard" hidden>
-        <h2><span class="sc">The measured result</span><span class="aside">Ch. 5, Table 5.1</span></h2>
-        <div class="result">
+  <section class="demo" id="demo">
+    <div class="demo-head">
+      <h2>Try it</h2>
+      <p>Qwen answers first, right here. The router reads how sure it is and either keeps the answer or pays for the frontier.</p>
+    </div>
+    <div class="cols">
+      <div>
+        <div class="card">
+          <div class="cap"><b>Question</b><span>⌘↵ to ask</span></div>
+          <form id="f">
+            <textarea id="q" placeholder="Type a question, or pick one of the planned demo questions below."></textarea>
+            <button class="btn" id="go">Ask</button>
+          </form>
+          <details class="picker" id="picker" hidden>
+            <summary>Planned demo questions</summary>
+            <div class="groups" id="groups"></div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="cap"><b>What happened</b><span id="elapsed"></span></div>
+          <div class="scene live"><canvas id="liveCanvas" aria-hidden="true"></canvas></div>
+          <div class="live-labels"><span>on this Mac</span><span>router</span><span>frontier API</span></div>
+          <ol class="trace" id="trace"><li class="empty">Nothing asked yet.</li></ol>
+          <div id="decision" hidden>
+            <div class="verdict">
+              <div class="where" id="where"></div>
+              <div class="qcost num" id="qcost"></div>
+              <div class="why" id="why"></div>
+            </div>
+            <div class="fig">
+              <div>
+                <div class="figtitle" id="evTitle">What the router saw</div>
+                <div id="ev"></div>
+                <div class="figcap" id="evCap"></div>
+              </div>
+              <div id="rulerBox" hidden>
+                <div class="figtitle">Router score vs. threshold</div>
+                <div class="ruler" id="ruler"></div>
+                <div class="figcap" id="rulerCap"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="cap"><b>Answer</b><span id="ahead"></span></div>
+          <div class="answer" id="answer"></div>
+          <div class="meta" id="meta"></div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <div class="cap"><b>Savings</b><span id="nq">0 questions</span></div>
+          <div class="saved" id="saved">$0</div>
+          <div class="savedShare" id="savedShare">saved against sending every question to the frontier</div>
+          <div class="ledger">
+            <table>
+              <thead><tr><th>#</th><th>Question</th><th>Route</th><th class="r">Paid</th><th class="r">Frontier</th></tr></thead>
+              <tbody id="rows"></tbody>
+              <tfoot><tr><td></td><td>This page</td><td></td><td class="r num" id="spent">$0</td><td class="r num" id="allf">$0</td></tr></tfoot>
+            </table>
+          </div>
+          <div class="kv">
+            <span>Kept on this Mac / sent out</span><b class="num" id="split">0 / 0</b>
+            <span>Router decision time, p50 / p99</span><b class="num" id="lat">–</b>
+          </div>
+          <p class="note">Frontier answers are priced at list rates even on a free tier; local answers cost $0 (cost model M1).
+            “Frontier” is what the same question would have cost there.</p>
+        </div>
+
+        <div class="card result" id="certCard" hidden>
+          <div class="cap" id="result"><b>The measured result</b><span>Ch. 5, Table 5.1</span></div>
           <div class="big" id="certNum"></div>
           <dl id="certDl"></dl>
           <p id="certNote"></p>
         </div>
-      </section>
-    </aside>
-  </div>
+      </aside>
+    </div>
+  </section>
 
   <footer>
     <span>Cost-Aware Router · UPES B.Tech CSE major project</span>
-    <span><button class="link" id="themeBtn" type="button">dark</button> · <a href="/health" target="_blank">/health</a></span>
+    <span><button class="link" id="themeBtn" type="button">light</button> · <a href="/health" target="_blank">/health</a></span>
   </footer>
-</main>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -271,38 +343,271 @@ const secs = (ms) => (ms / 1000).toFixed(2) + " s";
 const dur = (ms) => ms == null ? "–" : ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
 const render = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");          // light markdown: bold only
 const HEADLINE_TAU = 8.2187;                                                     // notes/t27_t28_locked_numbers.md
+const reduced = (() => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } })();
 
-// light (projectors) by default; "dark" remembered per browser
+// ------------------------------------------------------------------------------------------------
+// Dot-matrix scene: a laptop (purple), the router (hexagon cluster) and the frontier API (server
+// stack, orange), drawn as isometric solids filled with a hex grid of dots.
+// ------------------------------------------------------------------------------------------------
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const C30 = Math.cos(Math.PI / 6), S30 = 0.5;
+const iso = (x, y, z) => [(x - y) * C30, (x + y) * S30 - z];
+// An extruded polygon (a "prism") seen from the viewer at (+1, +1, +1): its top and the sides that
+// face the viewer, each with a shade (light from the front-left) and a depth for front-most picking.
+function prism(poly, z0, h, top = 1, side = 1) {
+  const area = poly.reduce((a, p, i) => { const q = poly[(i + 1) % poly.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
+  const sgn = area > 0 ? 1 : -1, faces = [];
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length];
+    let nx = (q[1] - p[1]) * sgn, ny = -(q[0] - p[0]) * sgn;
+    const L = Math.hypot(nx, ny); nx /= L; ny /= L;
+    if (nx + ny <= 0) return;                                        // faces away from the viewer
+    faces.push({ poly: [iso(p[0], p[1], z0), iso(q[0], q[1], z0), iso(q[0], q[1], z0 + h), iso(p[0], p[1], z0 + h)],
+                 s: side * (0.42 + 0.4 * Math.max(0, 0.25 * nx + 0.97 * ny)), depth: (p[0] + q[0] + p[1] + q[1]) / 2 + z0 + h / 2 });
+  });
+  const cx = poly.reduce((a, p) => a + p[0], 0) / poly.length, cy = poly.reduce((a, p) => a + p[1], 0) / poly.length;
+  faces.push({ poly: poly.map((p) => iso(p[0], p[1], z0 + h)), s: top, depth: cx + cy + z0 + h + 1e-3 });
+  return faces;
+}
+// rectangle in a rotated (u, v) frame: u across, v towards the viewer; phi turns it away from front-on
+function frame(phiDeg) {
+  const a = (-45 + phiDeg) * Math.PI / 180, u = [Math.cos(a), Math.sin(a)], v = [-Math.sin(a), Math.cos(a)];
+  return (u0, u1, v0, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([s, t]) => [s * u[0] + t * v[0], s * u[1] + t * v[1]]);
+}
+function hexPoly(cx, cy, r) {
+  return Array.from({ length: 6 }, (_, i) => [cx + r * Math.cos(Math.PI / 3 * i + Math.PI / 6), cy + r * Math.sin(Math.PI / 3 * i + Math.PI / 6)]);
+}
+const SHAPES = {
+  laptop: () => {
+    const R = frame(22);
+    return [...prism(R(-0.8, 0.8, 0, 1.0), 0, 0.07, 0.95),                 // base
+            ...prism(R(-0.6, 0.6, 0.12, 0.6), 0.07, 0.004, 0.4),            // keyboard
+            ...prism(R(-0.2, 0.2, 0.7, 0.92), 0.07, 0.004, 0.62),           // trackpad
+            ...prism(R(-0.8, 0.8, -0.08, 0), 0.07, 1.02, 0.9, 1.15),        // lid (bezel faces us)
+            ...prism(R(-0.7, 0.7, 0, 0.012), 0.17, 0.8, 0.3, 0.3)];         // dark display glass
+  },
+  router: () => {
+    const r = 0.27, out = [];
+    [[0, 0], ...Array.from({ length: 6 }, (_, i) => [0.62 * Math.cos(Math.PI / 3 * i), 0.62 * Math.sin(Math.PI / 3 * i)])]
+      .forEach(([x, y], i) => out.push({ poly: hexPoly(x, y, r), s: i === 0 ? 1 : 0.8, depth: i }));
+    return out;
+  },
+  api: () => {
+    const R = frame(-22);
+    return [0, 0.46, 0.92].flatMap((z) => [
+      ...prism(R(-0.7, 0.7, -0.7, 0.7), z, 0.26, 1.0, 0.55),                   // server slab
+      ...prism(R(-0.58, -0.12, 0.7, 0.715), z + 0.07, 0.12, 0.3, 2.2),       // status lights
+      ...prism(R(0.7, 0.715, -0.5, -0.1), z + 0.07, 0.12, 0.3, 2.2)]);
+  },
+};
+function inside(pt, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+class Scene {
+  constructor(canvas, opts = {}) {
+    this.c = canvas; this.ctx = canvas.getContext("2d"); this.opts = opts;
+    this.level = { laptop: 0.62, router: 0.5, api: 0.62 }; this.target = { ...this.level };
+    this.mode = "idle"; this.modeAt = 0; this.dest = null; this.parts = [];
+    this.visible = true; this.colors();
+    new ResizeObserver(() => this.layout()).observe(canvas);
+    if ("IntersectionObserver" in window)
+      new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; }).observe(canvas);
+    this.layout();
+    const loop = (t) => { if (this.visible) this.draw(t); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+  colors() {
+    this.rgb = { laptop: css("--local-rgb"), router: css("--router-rgb"), api: css("--frontier-rgb") };
+    this.blend = css("--blend") || "lighter";
+    this.gain = this.blend === "lighter" ? 1 : 1.7;       // dots on a light page need more ink to read
+  }
+  layout() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = this.c.clientWidth, H = this.c.clientHeight;
+    if (!W || !H) return;
+    this.c.width = W * dpr; this.c.height = H * dpr; this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.W = W; this.H = H;
+    // the dots are drawn on a layer, then composited twice blurred (bloom + wide halation) and once sharp
+    this.layer = this.layer || document.createElement("canvas");
+    this.layer.width = W * dpr; this.layer.height = H * dpr;
+    this.lctx = this.layer.getContext("2d"); this.lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (this.canFilter === undefined) {          // canvas filters: Chrome, Firefox, Safari 18+; else shadowBlur
+      this.ctx.filter = "blur(1px)"; this.canFilter = this.ctx.filter === "blur(1px)"; this.ctx.filter = "none";
+    }
+    const gap = Math.max(3.4, Math.min(5.2, W / 270));     // hex-grid spacing in CSS px
+    this.r = gap * 0.31;
+    const cell = W / 3, boxW = cell * 0.62, boxH = H * 0.86;
+    this.objs = {};
+    ["laptop", "router", "api"].forEach((name, k) => {
+      const faces = SHAPES[name]();
+      const pts = faces.flatMap((f) => f.poly);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const minx = Math.min(...xs), maxx = Math.max(...xs), miny = Math.min(...ys), maxy = Math.max(...ys);
+      const sc = Math.min(boxW / (maxx - minx), boxH / (maxy - miny)) * (name === "router" ? 0.72 : 1);
+      const cx = cell * (k + 0.5), cy = H / 2;
+      const map = (p) => [cx + (p[0] - (minx + maxx) / 2) * sc, cy + (p[1] - (miny + maxy) / 2) * sc];
+      const fs = faces.map((f) => ({ poly: f.poly.map(map), s: f.s, depth: f.depth || 0 })).sort((p, q) => p.depth - q.depth);
+      const dots = [];
+      const x0 = cx - (maxx - minx) * sc / 2 - gap, x1 = cx + (maxx - minx) * sc / 2 + gap;
+      const y0 = cy - (maxy - miny) * sc / 2 - gap, y1 = cy + (maxy - miny) * sc / 2 + gap;
+      let row = 0;
+      for (let y = y0; y <= y1; y += gap * 0.866, row++) {
+        for (let x = x0 + (row % 2 ? gap / 2 : 0); x <= x1; x += gap) {
+          for (let i = fs.length - 1; i >= 0; i--) {              // front-most face wins
+            if (inside([x, y], fs[i].poly)) {
+              const rnd = Math.random();
+              dots.push({ x, y, s: fs[i].s * (0.9 + 0.18 * Math.random()) * (rnd < 0.03 ? 1.45 : 1), ph: Math.random() * 6.28 });
+              break;
+            }
+          }
+        }
+      }
+      this.objs[name] = { dots, cx, cy, w: (maxx - minx) * sc, h: (maxy - miny) * sc };
+    });
+  }
+  set(mode, dest) {
+    this.mode = mode; this.modeAt = performance.now(); this.dest = dest || null;
+    if (mode === "idle") this.target = { laptop: 0.62, router: 0.5, api: 0.62 };
+    if (mode === "thinking") this.target = { laptop: 0.95, router: 0.55, api: 0.32 };
+    if (mode === "route") {
+      this.target = dest === "local" ? { laptop: 1, router: 0.7, api: 0.22 } : { laptop: 0.3, router: 0.7, api: 1 };
+      if (!reduced) this.spawn(dest);
+    }
+  }
+  spawn(dest) {
+    const a = this.objs.router, b = dest === "local" ? this.objs.laptop : this.objs.api;
+    if (!a || !b) return;
+    const now = performance.now();
+    for (let i = 0; i < 70; i++)
+      this.parts.push({ t0: now + Math.random() * 520, dur: 650 + Math.random() * 380,
+                        ax: a.cx + (Math.random() - 0.5) * a.w * 0.5, ay: a.cy + (Math.random() - 0.5) * a.h * 0.5,
+                        bx: b.cx + (Math.random() - 0.5) * b.w * 0.6, by: b.cy + (Math.random() - 0.5) * b.h * 0.6,
+                        lift: (Math.random() * 0.5 + 0.2) * this.H * 0.45, dest });
+  }
+  draw(now) {
+    const ctx = this.ctx, L = this.lctx, t = now / 1000;
+    if (!this.objs) return;
+    const dark = this.blend === "lighter";
+    ctx.clearRect(0, 0, this.W, this.H); L.clearRect(0, 0, this.W, this.H);
+    for (const k in this.level) this.level[k] += (this.target[k] - this.level[k]) * 0.06;
+    ctx.globalCompositeOperation = this.blend; L.globalCompositeOperation = this.blend;
+    const r = this.r;
+    for (const name of ["laptop", "router", "api"]) {
+      const o = this.objs[name], lv = this.level[name];
+      let rgb = this.rgb[name];
+      if (name === "router" && this.mode === "route") rgb = this.dest === "local" ? this.rgb.laptop : this.rgb.api;
+      // wide coloured haze under the object
+      const R = Math.min(Math.max(o.w, o.h) * 0.95, this.H / 2);     // fades out before the canvas edge
+      const g = ctx.createRadialGradient(o.cx, o.cy, 0, o.cx, o.cy, R);
+      g.addColorStop(0, `rgba(${rgb}, ${(dark ? 0.3 : 0.14) * lv * lv})`);
+      g.addColorStop(0.45, `rgba(${rgb}, ${(dark ? 0.1 : 0.05) * lv * lv})`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(o.cx - R, o.cy - R, 2 * R, 2 * R);
+      const thinking = name === "laptop" && this.mode === "thinking";
+      const deciding = name === "router" && this.mode === "route" && now - this.modeAt < 900;
+      L.fillStyle = `rgb(${rgb})`;
+      if (!this.canFilter) L.shadowColor = `rgba(${rgb}, 0.9)`;
+      const B = 10, buckets = Array.from({ length: B }, () => []);   // one fill per brightness level
+      for (const d of o.dots) {
+        let a = d.s * lv * this.gain * (0.8 + 0.2 * Math.sin(t * 2.1 + d.ph));
+        if (thinking && !reduced) a *= 0.55 + 0.6 * (0.5 + 0.5 * Math.sin(t * 5 - (d.x + d.y) * 0.035));
+        if (deciding) a *= 1.35;
+        if (a < 0.03) continue;
+        buckets[Math.min(B - 1, Math.floor(Math.min(1, a) * B))].push(d);
+      }
+      buckets.forEach((ds, i) => {
+        if (!ds.length) return;
+        L.globalAlpha = (i + 0.5) / B;
+        if (!this.canFilter) L.shadowBlur = i >= B - 4 ? r * 7 * lv : 0;   // fallback glow: brightest dots only
+        L.beginPath();
+        for (const d of ds) { L.moveTo(d.x + r, d.y); L.arc(d.x, d.y, r, 0, 6.283); }
+        L.fill();
+      });
+    }
+    // particles travelling from the router to where the question goes
+    this.parts = this.parts.filter((p) => now < p.t0 + p.dur);
+    for (const p of this.parts) {
+      const u = (now - p.t0) / p.dur;
+      if (u < 0) continue;
+      const e = u * u * (3 - 2 * u);
+      const x = p.ax + (p.bx - p.ax) * e, y = p.ay + (p.by - p.ay) * e - Math.sin(Math.PI * e) * p.lift;
+      const rgb = p.dest === "local" ? this.rgb.laptop : this.rgb.api;
+      L.globalAlpha = Math.sin(Math.PI * u);
+      L.fillStyle = `rgb(${rgb})`;
+      if (!this.canFilter) { L.shadowColor = `rgba(${rgb}, 1)`; L.shadowBlur = r * 8; }
+      L.beginPath(); L.arc(x, y, r * 1.6, 0, 6.283); L.fill();
+    }
+    L.globalAlpha = 1; L.shadowBlur = 0;
+    // composite: tight bloom, wide halation, then the sharp dots on top
+    if (this.canFilter) {
+      ctx.filter = `blur(${(r * 2.2).toFixed(1)}px)`; ctx.globalAlpha = dark ? 1 : 0.45;
+      ctx.drawImage(this.layer, 0, 0, this.W, this.H);
+      ctx.filter = `blur(${(r * 8).toFixed(1)}px)`; ctx.globalAlpha = dark ? 0.9 : 0.3;
+      ctx.drawImage(this.layer, 0, 0, this.W, this.H);
+      ctx.filter = "none";
+    }
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.layer, 0, 0, this.W, this.H);
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+// theme: dark by default; light for washed-out projectors; remembered per browser
+const scenes = [];
 function setTheme(t) {
   document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch (e) {}
   $("themeBtn").textContent = t === "dark" ? "light" : "dark";
+  scenes.forEach((s) => s.colors());
 }
-let theme = "light";
-try { theme = localStorage.getItem("theme") === "dark" ? "dark" : "light"; } catch (e) {}
+let theme = "dark";
+try { theme = localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch (e) {}
 setTheme(theme);
 $("themeBtn").onclick = () => { theme = theme === "dark" ? "light" : "dark"; setTheme(theme); };
+
+const hero = new Scene($("heroCanvas")), live = new Scene($("liveCanvas"));
+scenes.push(hero, live);
+// the hero plays the idea on a loop: Qwen answers, the router decides, alternately local and frontier
+if (!reduced) {
+  let n = 0;
+  const cycle = () => {
+    const dest = n++ % 3 === 2 ? "frontier" : "local";      // most questions stay on the Mac
+    hero.set("thinking");
+    setTimeout(() => hero.set("route", dest), 1500);
+    setTimeout(() => hero.set("idle"), 3900);
+  };
+  setTimeout(cycle, 700); setInterval(cycle, 5200);
+}
+$("ctaAsk").addEventListener("click", () => setTimeout(() => $("q").focus({ preventScroll: true }), 450));
 
 let health = null;
 const small = () => (health ? health.small : "the local model");
 fetch("/health").then(r => r.json()).then(h => {
   health = h;
   const m = h.bundle || {};
-  $("dek").textContent = `${h.small} answers on this laptop. ${h.large} is called only when ${h.small} is not sure enough of its own answer.`;
+  $("dek").textContent = `${h.small} answers every question on this laptop. A certified router sends it to ${h.large} ` +
+    `only when ${h.small} is not sure enough of its own answer.`;
+  $("lblLocal").textContent = `${h.small} · $0 per question`;
+  $("lblRouter").textContent = `τ* = ${h.tau.toFixed(2)} · decides in ~5 ms`;
+  $("lblFront").textContent = `${h.large} · list price`;
   $("status").innerHTML =
-    `<span class="dotst${h.offline ? " off" : ""}"></span>${h.offline ? "offline · frontier answers from cache" : "frontier live"}<br>` +
-    `τ* = <b class="num">${h.tau.toFixed(4)}</b>` + (m.featurizer ? ` · <span class="num">${esc(m.featurizer)}</span>` : "") +
-    (m.interim ? ` · interim router` : "");
+    `<span class="pill"><span class="led${h.offline ? " off" : ""}"></span>${h.offline ? "offline · cached answers" : "frontier live"}</span>` +
+    `<span class="pill tau">τ* <span class="num">${h.tau.toFixed(4)}</span></span>` + (m.interim ? `<span class="pill">interim router</span>` : "");
   const t = m.test;
   if (t && Math.abs(h.tau - HEADLINE_TAU) < 1e-3) {           // only claim the thesis number for the thesis router
     $("certCard").hidden = false;
     $("certNum").textContent = "41.3% less API spend";
     $("certDl").innerHTML =
-      `<dt>${(100 * t.pgr).toFixed(1)}%</dt><dd>of GPT-4's quality advantage kept</dd>` +
-      `<dt>${(100 * t.alpha).toFixed(1)}%</dt><dd>of questions sent to the frontier</dd>` +
-      `<dt>4,707</dt><dd>held-out test questions, unseen when τ* was chosen</dd>`;
+      `<dt class="num">${(100 * t.pgr).toFixed(1)}%</dt><dd>of GPT-4's quality advantage kept</dd>` +
+      `<dt class="num">${(100 * t.alpha).toFixed(1)}%</dt><dd>of questions sent to the frontier</dd>` +
+      `<dt class="num">4,707</dt><dd>held-out test questions, unseen when τ* was chosen</dd>`;
     $("certNote").textContent = "τ* was fixed on the calibration split with a seed-free WSR bound (PGR ≥ 0.95 at 95% confidence) before the test split was opened. This live session illustrates that router; it is not the measurement.";
   }
-}).catch(() => { $("status").innerHTML = `<span class="dotst off"></span>server not reachable`; });
+}).catch(() => { $("status").innerHTML = `<span class="pill"><span class="led off"></span>server not reachable</span>`; });
 
 fetch("/demo-set").then(r => r.json()).then(items => {
   if (!items.length) return;
@@ -312,7 +617,7 @@ fetch("/demo-set").then(r => r.json()).then(items => {
     const mine = items.filter(it => it.id.startsWith(key));
     if (!mine.length) continue;
     const g = document.createElement("div"); g.className = "group";
-    g.innerHTML = `<h3 class="sc">${title}</h3>`;
+    g.innerHTML = `<h3>${title}</h3>`;
     for (const it of mine) {
       const b = document.createElement("button"); b.type = "button"; b.title = it.query;
       b.innerHTML = `<code>${esc(it.id)}</code><span>${esc(it.query)}</span>`;
@@ -327,7 +632,7 @@ fetch("/demo-set").then(r => r.json()).then(items => {
 function showTotals(t) {
   $("saved").textContent = usd(t.saved_usd);
   $("savedShare").textContent = t.all_frontier_usd > 0
-    ? `saved since the server started: ${(100 * t.saved_share).toFixed(1)}% less than sending every question to the frontier`
+    ? `saved since the server started — ${(100 * t.saved_share).toFixed(1)}% less than sending every question to the frontier`
     : "saved since the server started, against sending every question to the frontier";
   $("nq").textContent = `${t.queries} question${t.queries === 1 ? "" : "s"}`;
   $("split").textContent = `${t.local} / ${t.frontier}`;
@@ -350,7 +655,7 @@ function evidence(d) {
   $("ev").innerHTML = ""; $("evCap").textContent = "";
   if (!ev) {
     $("evTitle").textContent = "What the router saw";
-    $("ev").innerHTML = `<span style="color:var(--muted)">${d.forced ? "Nothing: the route was forced." : "The question text only."}</span>`;
+    $("ev").innerHTML = `<div class="figcap">${d.forced ? "Nothing: the route was forced." : "The question text only."}</div>`;
     return;
   }
   if (ev.type === "options") {
@@ -386,14 +691,14 @@ function ruler(d) {
   const ticks = [tau / 8, tau / 4, tau / 2, 2 * tau, 4 * tau, 8 * tau].map(v =>
     `<div class="tick" style="left:${x(v)}%"></div><div class="lab" style="left:${x(v)}%">${fmt(v)}</div>`).join("");
   $("ruler").innerHTML =
-    `<div class="zone" style="width:50%"></div><div class="axis"></div>${ticks}` +
+    `<div class="zone" style="width:50%"></div><div class="zone r"></div><div class="axis"></div>${ticks}` +
     `<div class="tick tau" style="left:50%"></div><div class="lab tau" style="left:50%">τ* ${tau.toFixed(2)}</div>` +
     `<div class="marker ${d.route}" id="marker" style="left:${d.route === "local" ? 0 : 100}%"></div>`;
   requestAnimationFrame(() => requestAnimationFrame(() => { $("marker").style.left = x(d.score) + "%"; }));
   const off = d.score <= 0 ? " (below zero: the frontier is not expected to do any better here)"
             : d.score > 8 * tau || d.score < tau / 8 ? " (off the scale)" : "";
   $("rulerCap").innerHTML = `Score <b class="num">${d.score.toFixed(2)}</b>${off}: predicted quality lost by staying local, ` +
-    `per unit of frontier cost (log scale). Hatched side: kept on the Mac.`;
+    `per unit of frontier cost (log scale). <span class="p">Purple</span>: kept on the Mac. <span class="o">Orange</span>: sent to the API.`;
 }
 
 let nRow = 0, sumPaid = 0, sumWould = 0;
@@ -402,21 +707,24 @@ function ledgerRow(q, route, paid, would) {
   $("spent").textContent = usd(sumPaid); $("allf").textContent = usd(sumWould);
   const tr = document.createElement("tr"); tr.className = "new";
   tr.innerHTML = `<td class="num">${nRow}</td><td class="q" title="${esc(q)}">${esc(q)}</td>` +
-    `<td><span class="rt ${route}">${route}</span></td>` +
+    `<td><span class="rt ${route}">${route === "local" ? "on Mac" : "API"}</span></td>` +
     `<td class="r num">${paid > 0 ? usd(paid) : "$0"}</td><td class="r num">${usd(would)}</td>`;
   $("rows").prepend(tr);
 }
 
+let settle = null;
 function ask(ev) {
   if (ev) ev.preventDefault();
   const q = $("q").value.trim();
   if (!q) return;
   $("go").disabled = true;
+  clearTimeout(settle);
   let raw = "", route = null;
   t0 = performance.now();
   $("trace").innerHTML = ""; $("decision").hidden = true; $("elapsed").textContent = "";
   $("answer").innerHTML = ""; $("answer").className = "answer"; $("meta").innerHTML = ""; $("ahead").textContent = "";
   step("question sent", true);
+  live.set("thinking");
   const es = new EventSource("/chat/stream?q=" + encodeURIComponent(q));
 
   es.addEventListener("status", (e) => {     // cascade: the local model is answering before the router decides
@@ -426,6 +734,7 @@ function ask(ev) {
     const d = JSON.parse(e.data);
     route = d.route;
     const local = d.route === "local";
+    live.set("route", d.route);
     if (d.kind === "multiple choice") step(`scored the options: <b>${esc(d.signal)}</b>`);
     else if (d.kind) step(`answered ${d.evidence ? d.evidence.answers.length : 3} times: <b>${esc(d.signal)}</b>`);
     else if (d.forced) step("local model skipped (route forced)");
@@ -437,12 +746,12 @@ function ask(ev) {
     $("where").className = "where " + d.route;
     $("where").textContent = local ? "Answered on this Mac" : `Sent to ${d.model}`;
     $("why").innerHTML = (d.kind ? esc(d.kind) : "decided from the question") +
-      (d.certified === false ? `<span class="flag uncert">not certified</span>` : d.kind ? `<span class="flag cert">certified type</span>` : "") +
-      (d.forced ? `<span class="flag forced">forced</span>` : "");
+      (d.certified === false ? `<span class="flag uncert">not certified</span>` : d.kind ? `<span class="flag">certified type</span>` : "") +
+      (d.forced ? `<span class="flag">forced</span>` : "");
     $("qcost").textContent = "";
     evidence(d); ruler(d);
     $("answer").classList.add(d.route, "streaming");
-    $("ahead").textContent = local ? `${d.model}, on this Mac` : `${d.model}, frontier`;
+    $("ahead").textContent = local ? `${d.model} · on this Mac` : `${d.model} · frontier API`;
   });
   es.addEventListener("token", (e) => { raw += JSON.parse(e.data); $("answer").innerHTML = render(raw); });
   es.addEventListener("error", (e) => {
@@ -450,6 +759,7 @@ function ask(ev) {
     const w = $("trace").querySelector("li.wait"); if (w) w.classList.remove("wait");
     const msg = e.data ? JSON.parse(e.data) : (raw ? null : "connection lost");
     if (msg) { $("answer").innerHTML += `<div class="err">${esc(msg)}</div>`; step(`<span class="err">${esc(msg)}</span>`); }
+    live.set("idle");
     es.close(); $("go").disabled = false;
   });
   es.addEventListener("done", (e) => {
@@ -457,10 +767,11 @@ function ask(ev) {
     $("answer").classList.remove("streaming");
     step(`answer complete${d.cached ? " (from cache)" : ""}`);
     $("elapsed").textContent = `total ${dur(performance.now() - t0)}`;
-    $("qcost").textContent = d.cost_usd > 0 ? `paid ${usd(d.cost_usd)}` : `paid $0 · frontier: ${usd(d.counterfactual_usd || 0)}`;
+    $("qcost").textContent = d.cost_usd > 0 ? `paid ${usd(d.cost_usd)}` : `paid $0 · API would be ${usd(d.counterfactual_usd || 0)}`;
     $("meta").innerHTML = `<span>first words after ${dur(d.first_token_ms)}</span><span>total ${dur(performance.now() - t0)}</span>`;
     ledgerRow(q, route || "local", d.cost_usd, d.counterfactual_usd || d.cost_usd);
     showTotals(d.totals);
+    settle = setTimeout(() => live.set("idle"), 6000);
     es.close(); $("go").disabled = false;
   });
 }
