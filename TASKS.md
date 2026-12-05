@@ -34,7 +34,7 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 |---|---|---|
 | **All** | Dry run 2 on a projector (Tue 1 Dec). Rehearse your deck section in your own words; practise viva answers out loud. | The defence is what's left |
 | **A** · Ani | Get the UPES template, page limit and deadline from Dr. Ayush Kumar Aggarwal, then `python scripts/build_report.py --reference-doc <template>.docx`. Front matter is complete (SAP IDs, mentor). | Decides the final format |
-| **B** · HSID | Ch. 4 declaration: say AI helped *draft and refine* the text (it still says "exclusively for editorial phrasing"). Rehearse deck section B. | Integrity statement must be accurate |
+| **B** · HSID | Ch. 4 declaration ✅ (*draft and refine* wording updated). Rehearse deck section B. | Integrity statement aligned with report |
 | **C** · Sarthak | Read and reword deck section C and `notes/lane_c_viva_prep.md`; rehearse. | — |
 | **D** · Kartiken | Ch. 6 §6.5 ✅ own words, preflight PASS on the new page ✅ (2026-11-27). Confirm the backup video was re-recorded with the new page. Soak test stays as run (free tier, throttled). | — |
 
@@ -116,7 +116,7 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 | ID | Owner | Task | Status |
 |---|---|---|---|
 | T50 | A | Chapter 3, Data (`thesis/03_data.md`) | ✅ own wording (2026-11-19) |
-| T51 | B | Chapter 4, Features, router, ablation, cascade | 🔶 merged; declaration wording still to fix (HSID) |
+| T51 | B | Chapter 4, Features, router, ablation, cascade | ✅ merged; AI declaration updated |
 | T52 | C | Chapter 5, Cost model, thresholds, guarantees, results (`thesis/05_results.md`) | ✅ merged with locked numbers |
 | T53 | D | Chapter 6, Local inference, the GPU run, serving, demo performance | ✅ merged; §6.5 in Kartiken's own words and preflight PASS for the redesigned page (2026-11-28). Soak test (T47) left as run: free tier, throttled |
 | T54 | A | Ch. 1, 2, 3, 7, 8 in own words ✅, final numbers ✅; merge all chapters into the UPES template | 🔶 merged draft: `python scripts/build_report.py` → `thesis/build/report.docx` (front matter, abstract, 8 chapters, references, page breaks; common UPES layout). Re-run with `--reference-doc` when the official template arrives; fill guide name and SAP IDs in `thesis/00_front_matter.md` |
@@ -130,8 +130,8 @@ python scripts/verify_data.py        # must print "Same data as everyone else."
 ## Order of work from here
 
 ```
-Done         build, certification, numbers locked (T28), demo 24/24, replay 200/200, deck, report draft
-Left         T49 dry run 2 · T57 viva practice · T51 declaration (B) · T54 final format (UPES template)
+Done         build, certification, numbers locked (T28), demo 24/24, replay 200/200, deck, report draft, T51 declaration (B)
+Left         T49 dry run 2 · T57 viva practice · T54 final format (UPES template)
 ```
 
 **Critical path to the demo:** T61 ✅ → T41 + `serve.py` cascade (B, D) → T42/T43 on the M2 (D) → T45 (A) → T46 → T48.

@@ -121,3 +121,27 @@ This counter-intuitive failure is explained by **extreme dimensionality imbalanc
    - Both certificates are mathematically valid for their own respective fitted models.
    - However, because the project's official frozen evaluation files (`cascade_predictions.parquet`, release `trackb-6265adf7ffa4a602`) were trained and exported under version 1.8.0, the thesis locks and quotes **41.3% certified savings**.
    - To guarantee complete reproducibility across all team laptops (MacBooks, Linux workstations, cloud instances), we strictly pinned `scikit-learn==1.8.0` in `requirements.txt`.
+
+---
+
+## Question 6: Why does Slide 14 of the combined deck show `65.8%` frontier calls and `100.6%` PGR for D-15, while Slides 3, 12, and 19 show `75.9%`, `102.8%`, and `41.3%` savings?
+
+- Slide 14 compares D-14 (`85.2%` frontier calls, `100.5%` PGR) against D-15 (`65.8%` frontier calls, `100.6%` PGR) using the apples-to-apples comparison table from `notes/d15_demo_router.md`, where both candidates were evaluated under the `scikit-learn 1.9.1` refit.
+- The thesis headline (Slides 3, 12, and 19, Chapter 5 Table 5.1) locks the official `scikit-learn==1.8.0` release bundle ($\tau^* = 8.2187$), which gives **75.9% frontier calls**, **102.8% test PGR**, and **41.3% [39.0%, 43.5%] certified M1 savings**.
+
+---
+
+## Core Team Defense Questions (`TASKS.md` T57 — Quick Reference)
+
+In case an examiner asks one of the five cross-team T57 questions during your turn:
+
+1. **Why PGR instead of plain accuracy?**
+   - Plain accuracy can be gamed by never routing locally, or looks artificially close when the small model is already strong (Qwen is $81.3\%$ vs GPT-4 $88.7\%$). PGR = $(Q - Q_S)/(Q_L - Q_S)$ normalizes by the available headroom ($\Delta = 0.075$), measuring how much of the frontier's advantage we keep ($\ge 95\%$).
+2. **How does choosing $\tau^*$ avoid data leakage?**
+   - Near-duplicate clusters (1,883 pairs merged via MinHash + template-centred BGE cosine) cannot cross `train` / `cal` / `test`. The threshold grid comes from `train`, $\tau^* = 8.2187$ is picked on `cal` via seed-free Learn-then-Test WSR ($M=50$), and `test` ($N=4,707$) is evaluated once.
+3. **Why the cascade (answer first, then decide)?**
+   - Pre-execution query text only certifies **2.1% [1.5, 2.7]** savings on Qwen because text cues cannot predict runtime arithmetic slips. Under M1, local inference has zero API cost, so inspecting 3-sample agreement and MCQ option probabilities unlocks **41.3% [39.0, 43.5]** certified savings.
+4. **Does 4-bit quantisation break the router trained on H100 bf16 labels?**
+   - Checked on 100 GSM8K + 100 MMLU test questions (`notes/m2_checks.md`, T59): Mac 4-bit MLX scored 0.840 vs H100 bf16 0.860/0.870 on GSM8K (−2 to −3 pts) and 0.820 vs 0.790 on MMLU (+3 pts), well within the $\pm 7$-point interval at $n=100$.
+5. **What if the Gemini free tier disappears mid-defence?**
+   - `python scripts/serve_demo.py --offline` swaps the frontier client for a same-named stand-in so SQLite cache keys stay identical. All **24/24** questions in `configs/demo_set.yaml` answer offline (`notes/demo_perf.md`), plus there is a recorded backup video (T48).
