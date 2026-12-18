@@ -26,6 +26,14 @@ clients:
     api_key_env: GITHUB_TOKEN
     rpm: 10
 
+  # ---- frontier, paid: second frontier model for the TAI paper ----
+  deepseek-flash:
+    kind: openai_compat
+    base_url: https://api.deepseek.com
+    model_id: deepseek-flash                     # = DeepSeek-V4.1-Flash (GA 2026-09-10; weights deepseek-ai/DeepSeek-V4.1-Flash)
+    api_key_env: DEEPSEEK_API_KEY
+    extra_body: {thinking: {type: disabled}}     # non-thinking mode: no hidden reasoning tokens
+
   # ---- no model: pipeline dry runs and tests ----
   fake:
     kind: fake
