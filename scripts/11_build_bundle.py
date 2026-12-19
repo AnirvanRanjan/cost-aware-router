@@ -5,6 +5,7 @@
     python scripts/11_build_bundle.py --scores artifacts/trackb/scores.parquet --small qwen3.5-4b
     python scripts/11_build_bundle.py --mode cascade_t61 --samples 3     # the demo bundle (D-15)
     python scripts/11_build_bundle.py --mode cascade_t61 --samples 3 --monotone   # monotone router
+    python scripts/11_build_bundle.py --mode cascade_t61 --samples 3 --monotone --cal-frac 0.5   # + larger calibration set
 
 Trains the two-head router on TRAIN, calibrates both heads on CAL, picks tau* on CAL with the WSR
 fixed-sequence rule (grid from TRAIN scores), and writes artifacts/bundle/router.pkl.
@@ -235,6 +236,15 @@ def build_t61_bundle(args: argparse.Namespace) -> None:
     s_S, s_L = d["s_S"].to_numpy(float), big.loc[d["qid"], "score"].to_numpy(float)
     split = d["split"].to_numpy()
     tr, ca, te = split == "train", split == "cal", split == "test"
+    if args.cal_frac > 0:
+        # Move a share of the TRAINING duplicate groups into calibration: the trees lose a little data, the
+        # certificate gains a lot (paper: calibration size is what limits the certified saving).
+        tg = np.unique(d.loc[tr, "group_id"])
+        move = set(np.random.default_rng(args.seed).choice(tg, int(args.cal_frac * len(tg)), replace=False))
+        moved = tr & d["group_id"].isin(move).to_numpy()
+        tr, ca = tr & ~moved, ca | moved
+        print(f"--cal-frac {args.cal_frac}: moved {int(moved.sum())} training questions into calibration "
+              f"(train {int(tr.sum())}, calibration {int(ca.sum())})")
     texts, sigs, sources = d["prompt"].tolist(), d["sig"].tolist(), d["source"].tolist()
 
     feat = T61Featurizer(samples=args.samples)
@@ -254,7 +264,8 @@ def build_t61_bundle(args: argparse.Namespace) -> None:
                    "delta": args.delta, "bound": args.bound, "certified": sel.certified, "cal": sel.cal,
                    "test": {k: test[k] for k in ("alpha", "pgr", "savings")},
                    "test_frontier_share_by_source": per_source, "featurizer": feat.name,
-                   "is_cascade": True, "samples": args.samples, "monotone": args.monotone,
+                   "is_cascade": True, "samples": args.samples, "monotone": args.monotone, "cal_frac": args.cal_frac,
+                   "n_train": int(tr.sum()), "n_cal": int(ca.sum()),
                    # How Track B sampled GSM8K (gpu_trackb_vllm.py); the server samples the same way so
                    # the signals mean what they meant in training.
                    "sampling": {"temperature": 0.7, "top_p": 0.8}, "sources": list(HEADLINE)}
@@ -385,6 +396,8 @@ def main() -> None:
     ap.add_argument("--svd-dim", type=int, default=256)
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--cal-frac", type=float, default=0.0,
+                    help="cascade_t61: share of training duplicate groups moved into calibration (e.g. 0.5)")
     ap.add_argument("--monotone", action="store_true",
                     help="cascade_t61: monotone constraints on the confidence signals (stops easy, confident "
                          "questions being sent to the API)")
