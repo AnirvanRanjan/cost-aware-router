@@ -218,16 +218,24 @@ class T61Featurizer:
 class GapRegressor:
     """Gradient-boosted trees on the quality gap s_L - s_S, exactly as `scripts/16_trackb_preview.py`."""
 
-    def __init__(self, name: str, seed: int = 42, l2_regularization: float = 1.0):
+    # Monotone constraints for the T61 columns (router.signals.CONF_COLS, then 4 source one-hots):
+    # more agreement / higher log-prob / higher option probability or margin never RAISES the predicted
+    # gain from escalating; more distinct answers and a longer answer never LOWER it. Without them the
+    # trees learned "short, confident answer -> escalate" from <1-point noise, so "2 + 2" went to the API.
+    MONOTONE_CST = (-1, 1, -1, -1, 1, -1, -1, 0, 0, 0, 0)
+
+    def __init__(self, name: str, seed: int = 42, l2_regularization: float = 1.0, monotone: bool = False):
         self.name, self.seed, self.l2_regularization = name, seed, l2_regularization
+        self.monotone = monotone
         self.model = None
 
     def fit(self, X, gap) -> GapRegressor:
         from sklearn.ensemble import HistGradientBoostingRegressor
 
+        kw = {"monotonic_cst": list(self.MONOTONE_CST)} if getattr(self, "monotone", False) else {}
         self.model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
                                                    l2_regularization=self.l2_regularization,
-                                                   random_state=self.seed).fit(X, gap)
+                                                   random_state=self.seed, **kw).fit(X, gap)
         return self
 
     def predict_gap(self, X) -> np.ndarray:

@@ -4,6 +4,7 @@
     python scripts/11_build_bundle.py                                  # Mixtral labels (dev pair)
     python scripts/11_build_bundle.py --scores artifacts/trackb/scores.parquet --small qwen3.5-4b
     python scripts/11_build_bundle.py --mode cascade_t61 --samples 3     # the demo bundle (D-15)
+    python scripts/11_build_bundle.py --mode cascade_t61 --samples 3 --monotone   # monotone router
 
 Trains the two-head router on TRAIN, calibrates both heads on CAL, picks tau* on CAL with the WSR
 fixed-sequence rule (grid from TRAIN scores), and writes artifacts/bundle/router.pkl.
@@ -237,7 +238,8 @@ def build_t61_bundle(args: argparse.Namespace) -> None:
     texts, sigs, sources = d["prompt"].tolist(), d["sig"].tolist(), d["source"].tolist()
 
     feat = T61Featurizer(samples=args.samples)
-    router = GapRegressor(name=feat.name, seed=args.seed).fit(feat.transform(texts, sigs, sources)[tr], (s_L - s_S)[tr])
+    router = GapRegressor(name=feat.name, seed=args.seed, monotone=args.monotone).fit(
+        feat.transform(texts, sigs, sources)[tr], (s_L - s_S)[tr])
     prices = PriceTable.load()
     p = prices[args.large] if args.large in prices.models else prices[prices.reference_frontier]
     bundle = RouterBundle(featurizer=feat, router=router, tau=0.0, rule=args.rule, frontier_price=(p.input, p.output),
@@ -252,7 +254,7 @@ def build_t61_bundle(args: argparse.Namespace) -> None:
                    "delta": args.delta, "bound": args.bound, "certified": sel.certified, "cal": sel.cal,
                    "test": {k: test[k] for k in ("alpha", "pgr", "savings")},
                    "test_frontier_share_by_source": per_source, "featurizer": feat.name,
-                   "is_cascade": True, "samples": args.samples,
+                   "is_cascade": True, "samples": args.samples, "monotone": args.monotone,
                    # How Track B sampled GSM8K (gpu_trackb_vllm.py); the server samples the same way so
                    # the signals mean what they meant in training.
                    "sampling": {"temperature": 0.7, "top_p": 0.8}, "sources": list(HEADLINE)}
@@ -383,6 +385,9 @@ def main() -> None:
     ap.add_argument("--svd-dim", type=int, default=256)
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--monotone", action="store_true",
+                    help="cascade_t61: monotone constraints on the confidence signals (stops easy, confident "
+                         "questions being sent to the API)")
     ap.add_argument("--out", type=Path, default=Path("artifacts/bundle/router.pkl"))
     args = ap.parse_args()
 
