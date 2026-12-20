@@ -156,7 +156,11 @@ class Demo:
             scored = query if "Print only a single choice" in query else mcq_prompt(query, labels)
             olp = self.small.option_logprobs(scored, labels)
             sig, letter = option_signals(olp)
-            d = self.bundle.decide(scored, signals=sig, source="mmlu")   # scored text: same token count as training
+            # The router has a source indicator but a typed question has no source. Two options is
+            # Winogrande's format (every Winogrande item, no MMLU/ARC item); anything else is treated as MMLU.
+            # Tagging a 2-option question "mmlu" pushed confident answers (p = 0.99) just over tau.
+            src = "winogrande" if len(labels) == 2 else "mmlu"
+            d = self.bundle.decide(scored, signals=sig, source=src)   # scored text: same token count as training
             return d, option_answer(query, letter), {
                 "kind": "multiple choice", "certified": True, "signal": f"option probability {sig['p_chosen']:.2f}",
                 "evidence": {"type": "options", "probs": _softmax(olp), "chosen": letter}}
