@@ -31,7 +31,8 @@ def main() -> None:
     corpus = pd.read_parquet("artifacts/trackb/corpus.parquet")
     test = corpus[corpus.split == "test"]
     # 15 per source, fixed seed, so every machine times the same prompts
-    sample = test.groupby("source", group_keys=False).apply(lambda g: g.sample(15, random_state=0))
+    sample = test.loc[[i for _, g in test.groupby("source")
+                       for i in g.sample(15, random_state=0).index]]
     client = load_client("qwen3.5-4b")
     model, tok = client._load()
     params = GenParams(max_tokens=1, temperature=0.0)
