@@ -1,0 +1,873 @@
+% TMLR submission (anonymous). Uses the official tmlr.sty, tmlr.bst and fancyhdr.sty in this folder.
+% Do not modify the style files.
+\documentclass[10pt]{article}
+\usepackage{tmlr}
+% \usepackage[accepted]{tmlr}   % camera-ready
+% \usepackage[preprint]{tmlr}   % de-anonymised preprint (e.g. arXiv)
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+\newcommand{\taustar}{\tau^{*}}
+\newcommand{\pgr}{\mathrm{PGR}}
+\newcommand{\E}{\mathbb{E}}
+% re-split summary of the release router (filled from sim/resplit_release_persplit.json)
+\newcommand{\ALmean}{70.3}\newcommand{\ALmiss}{6\%}\newcommand{\ALiqr}{69.4--71.3\%}
+\newcommand{\RSmean}{51.5}\newcommand{\RSmed}{47.1}\newcommand{\RSiqr}{42.9--58.5\%}\newcommand{\RSkeep}{98}
+
+\title{The Price of a Guarantee: Certified Cost Savings When Routing Between an On-Device Language Model and a Frontier Model}
+
+% Names are hidden in review mode by tmlr.sty; fill in for the camera-ready version.
+\author{\name Anonymous \email anonymous@example.com \\ \addr Anonymous institution}
+
+\def\month{MM}
+\def\year{YYYY}
+\def\openreview{\url{https://openreview.net/forum?id=XXXX}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Routing each query to a small local language model when it suffices, and to a frontier model otherwise,
+can cut inference spending. The savings that routers report, however, are usually read off a
+quality--cost curve at a threshold chosen with the evaluation labels. We measure how much of that saving
+survives when the threshold must be fixed in advance with a finite-sample guarantee. We route between
+Qwen3.5-4B on a laptop and GPT-4 on 4,707 held-out questions from MMLU, GSM8K, ARC-Challenge and
+Winogrande, and use Learn-then-Test to certify that the routed system keeps at least 95\% of GPT-4's
+accuracy advantage with probability at least 95\%. A cascade that reads the small model's answer
+confidence certifies a 41.3\% cut in API spend on our test split (51.5\% on average over 200 re-splits);
+read off the test curve, the same router appears to save 78.9\%. Routers that see only the question
+certify 2--19\%. The paired bootstrap exceeds its nominal error rate (10\% of 400 re-splits pooled over
+four model pairs), and a single betting-martingale bound moves the certified saving between 40.8\% and
+74.9\% with the order of the calibration data; averaging terminal wealth over orderings gives a valid,
+reproducible threshold. The certified saving depends as much on the terms of the promise, the amount of
+calibration data, the random seed of the router fit, and prices as on the bound. Monotone constraints and a larger
+calibration split raise the certified saving to 71\%. The pattern holds against DeepSeek-V4.1-Flash.
+\end{abstract}
+
+%=====================================================================================================
+\section{Introduction}
+
+Frontier language models are accurate but are paid for per token, while a 4-billion-parameter model
+quantized to 4 bits answers on a laptop at no marginal API cost. Most everyday questions do not need
+the frontier model, so a \emph{router} that decides per query which model answers can cut spending
+\citep{chen2024frugalgpt,ding2024hybrid,ong2025routellm}. For anyone deploying such a router, the
+important question is not how much it \emph{could} save, but how much it saves \emph{while keeping a
+promise about quality}.
+
+Routing studies usually report a curve of quality against cost and a few operating points on it
+\citep{hu2024routerbench,ong2025routellm}. When those points are read off the evaluation data, the saving
+at a quality target is optimistic: the threshold has seen the labels it is judged on. Distribution-free
+risk control \citep{bates2021rcps,angelopoulos2021ltt,angelopoulos2024crc} offers the alternative of
+choosing the threshold on a separate calibration set with a finite-sample guarantee, and a growing line of
+work applies conformal and risk-control ideas to routing and cascades
+\citep{uddin2026conformal,dou2026conformalcascade,sun2026compcrc,hao2026racer}. \citet{hu2026cheapest}
+show that routers chosen as the cheapest policy that looks feasible on an audit sample violate their
+contracts on new traffic in about a third of deployments.
+
+We study the gap between reported and guaranteed savings where it matters most: a strong small model
+(Qwen3.5-4B, 81.3\% accuracy on our test set) against a frontier model only 7.4 points better (GPT-4,
+88.7\%). The guarantee is relative to the frontier: the \emph{performance gap recovered}
+\citep[PGR;][]{ong2025routellm} must be at least 95\% with probability at least 95\%. Our contributions:
+\begin{itemize}
+\item \textbf{The price of a guarantee.} For one router, choosing the threshold on the test curve,
+naively on calibration data, or with a certified bound gives 78.9\%, 77.0\% and 41.3\% lower API spend
+(Section~\ref{sec:price}); the naive rule misses the quality target in 40\% of re-splits.
+\item \textbf{Where the signal is.} At this quality gap, routers that see only the question certify
+2.1--19.4\%, while a cascade that reads agreement between three sampled answers and the probability of
+the chosen option certifies 41.3\% (Section~\ref{sec:signal}).
+\item \textbf{A comparison of guarantee procedures} on the same scores: naive, bootstrap, Hoeffding,
+single-order and seed-free betting bounds, Bonferroni and Holm Learn-then-Test, conformal risk control,
+and a Clopper--Pearson gate on the failure rate among kept questions, on our test split, on re-splits
+and in simulation (Section~\ref{sec:bound}).
+\item \textbf{A reproducible certificate.} A single Waudby-Smith--Ramdas (WSR) betting bound
+\citep{waudbysmith2024betting} gives savings between 40.8\% and 74.9\% depending only on data order. We
+trace this to the running maximum in Ville's inequality and show that averaging terminal wealth over fixed
+orderings with fixed-sequence testing keeps the promise (Propositions~\ref{prop:pvalue}--\ref{prop:fwer};
+Section~\ref{sec:order}).
+\item \textbf{What else the saving depends on.} The target and error level (76.2\% at a 90\% target,
+almost nothing at 98\%), per-domain promises (6.1\%), calibration size (near zero below 2,000
+questions), the router's random seed (13.5--65.6\% across ten refits), and prices
+(Section~\ref{sec:depends}).
+\item \textbf{Two revisions that raise the certified saving.} Monotone constraints, prompted by a
+failure in the live system, and moving half of the training data into calibration raise the certified
+saving to 59.0\% and 71.0\% on our split and make it far less sensitive to the router's seed
+(Section~\ref{sec:revisions}).
+\item \textbf{A second frontier model.} Against DeepSeek-V4.1-Flash, without retraining the router, the
+certificate holds and the same reporting gap appears, but at its price local answering no longer pays
+once hardware is charged (Section~\ref{sec:frontier2}).
+\end{itemize}
+
+%=====================================================================================================
+\section{Related Work}
+
+\paragraph{Routers and cascades.} Query routers decide before any model answers, using the question:
+Hybrid LLM predicts the quality gap \citep{ding2024hybrid} and RouteLLM learns from preference data
+\citep{ong2025routellm}. Cascades let a cheaper model answer first and escalate when it seems unsure, an
+idea that goes back to cascaded detectors \citep{viola2001cascade}: FrugalGPT scores the answer
+\citep{chen2024frugalgpt}, AutoMix asks the model to verify itself \citep{aggarwal2024automix} and
+\citet{yue2024cascades} escalate when sampled answers disagree, building on self-consistency
+\citep{wang2023selfconsistency}. RouterBench \citep{hu2024routerbench} releases stored responses of
+eleven models for evaluating routers offline.
+
+\paragraph{Distribution-free risk control.} Risk-controlling prediction sets \citep{bates2021rcps} and
+Learn-then-Test \citep[LTT;][]{angelopoulos2021ltt} turn the choice of a threshold into a multiple testing
+problem with finite-sample control of the error rate; conformal risk control \citep[CRC;][]{angelopoulos2024crc}
+controls the expected loss instead. The p-values can come from concentration bounds
+\citep{hoeffding1963}; betting martingales \citep{waudbysmith2024betting} adapt to the variance and are
+valid at any sample size. Averages of e-values are e-values \citep{vovk2021evalues}.
+
+\paragraph{Guarantees for routing.} \citet{uddin2026conformal} route between Mixtral-8x7B and GPT-4 on
+RouterBench with an input-based gate and a Clopper--Pearson bound \citep{clopper1934} on the failure rate
+among questions kept on the cheap model. Conformal Cascade \citep{dou2026conformalcascade} defers when a
+conformal prediction set has more than one answer; CompCRC \citep{sun2026compcrc} splits risk across the
+stages of a cascade; RACER \citep{hao2026racer} calibrates sets of candidate models; and
+\citet{hu2026cheapest} audit cost-selected routers against held-out contracts. We differ in that our
+target is relative to the frontier model (PGR) rather than an absolute error rate; we compare
+question-only routing with answer-level cascades under the same certificate; we compare several guarantee
+procedures, including the closest prior one, on the same scores; and we measure how the reported saving
+changes with the selection rule, the bound's implementation, the terms of the promise, the calibration
+data, the router fit and prices.
+
+%=====================================================================================================
+\section{Setup}
+\label{sec:setup}
+
+\paragraph{Models.} The small model $S$ is Qwen3.5-4B. Its answers for the experiments were generated in
+bf16 on one GPU with the prompts, sampling settings and option-letter read-out used at serving time; the
+deployed model is a 4-bit MLX build on an Apple-silicon laptop. The frontier model $L$ is GPT-4
+\citep[\texttt{gpt-4-1106-preview};][]{openai2023gpt4}, whose answers come from RouterBench. Section~\ref{sec:frontier2}
+replaces it with DeepSeek-V4.1-Flash, queried with our own prompts.
+
+\paragraph{Data.} We started from RouterBench's 36,497 stored rows and audited them before use. One small
+model answered ``A'' on 94\% of MMLU questions and was dropped, and GSM8K was re-graded with a numeric
+answer extractor because its stored scores could not be right (GPT-4 never received full marks on any
+item); the new grader agreed with a hand check on 48 of 50 items. Gold option letters, which RouterBench
+does not store, were recovered from the models that answered correctly, with no conflicts. Near-duplicate
+questions were merged with a lexical and an embedding pass, removing 1,883 duplicate pairs before grouped
+splitting. The headline set has 23,580 questions from MMLU \citep{hendrycks2021mmlu}, GSM8K
+\citep{cobbe2021gsm8k}, ARC-Challenge \citep{clark2018arc} and Winogrande \citep{sakaguchi2020winogrande},
+split into train (14,157), calibration (4,716) and test (4,707) with no duplicate group shared across
+splits.
+
+\paragraph{Labels.} Scores $s_S, s_L \in \{0,1\}$. For GSM8K, $S$'s answer is the majority of three
+samples (temperature 0.7, top-$p$ 0.8); for multiple choice it is the option with the highest
+probability. $L$'s scores are RouterBench's, with GSM8K re-graded. The two models are therefore not read
+out identically (option probability vs.\ generated letter, and different GSM8K prompts); the DeepSeek
+experiment, which uses our prompts and text grading, checks that this does not drive the conclusions.
+
+\paragraph{Quality target.} A router sends question $q$ to $L$ when its score $r(q)$ exceeds a threshold
+$\tau$. With $Q_S = \E[s_S]$ and $Q_L = \E[s_L]$ the accuracies of always using $S$ or $L$ on the query
+distribution, and $Q(\tau)$ the accuracy of the routed system,
+$\pgr(\tau) = (Q(\tau) - Q_S)/(Q_L - Q_S)$. We require $\pgr(\taustar) \ge \rho = 0.95$ with probability
+at least $1-\delta = 0.95$ over the calibration draw. PGR can exceed 100\% because $S$ is right on some
+questions where $L$ is wrong.
+
+\paragraph{Cost.} Under cost model M1 a local answer costs nothing and a frontier answer costs list price
+times tokens (reference price \$3 and \$15 per million input and output tokens, with GPT-4's actual
+token counts); savings are the reduction in API spend relative to sending every question to $L$. Cost
+model M2 also charges the laptop: a \$1,199 machine written off over three years at eight hours a day,
+plus 20\,W at \$0.12/kWh, about \$0.14 per hour of local generation at a measured 28.5 tokens per second
+of decoding and 156 tokens per second of prompt processing (both measured on the laptop; the second is
+the median over 60 test prompts). M2 bills every local generation the
+router runs, including the three samples of a question that is then escalated.
+
+%=====================================================================================================
+\section{Routers and Certification}
+\label{sec:method}
+
+\paragraph{Routers.} Every router predicts the quality gain from escalating, $\hat\Delta(q) \approx s_L(q)
+- s_S(q)$, and scores a question by gain per predicted dollar, $r(q) = \hat\Delta(q)/\hat c_L(q)$. The
+\emph{cascade} lets $S$ answer first and reads its confidence: for GSM8K, the share of the three samples
+that agree with the majority, the number of distinct answers, the mean and minimum token log-probability
+and the answer length; for multiple choice, the probability of the chosen option and its margin over the
+runner-up; plus four source indicators. It is fitted with gradient-boosted trees (scikit-learn's
+histogram GBDT, 300 iterations, learning rate 0.05, early stopping on its internal validation split,
+seed 42) \citep{pedregosa2011sklearn}. A \emph{one-answer} variant uses a single sample. We use three
+\emph{question-only} routers: the same trees on 768-dimensional BGE embeddings \citep{xiao2023bge}; a
+multinomial logistic regression on TF-IDF word (1--2) and character (3--5) n-grams of the question with
+the regularization chosen on a group-held-out fifth of the training split; and a fine-tuned
+DeBERTa-v3-base classifier \citep{he2023debertav3} of the same gap from the question text. All routers are
+trained on the training split only.
+
+\paragraph{From a quality target to a mean test.} For a fixed $\tau$ and question $i$, define the paired
+margin
+\begin{equation}
+e_i(\tau) = s_{\mathrm{route}(i)} - \bigl[(1-\rho)\,s_{S,i} + \rho\, s_{L,i}\bigr].
+\label{eq:margin}
+\end{equation}
+Since $\E[e(\tau)] = Q(\tau) - Q_S - \rho(Q_L - Q_S)$, it is non-negative exactly when $\pgr(\tau) \ge
+\rho$ (for $Q_L > Q_S$). An escalated question contributes $(1-\rho)(s_L - s_S)$ and a kept one $\rho(s_S
+- s_L)$: keeping a question that only $L$ answers correctly costs $0.95$, and keeping one that only $S$
+answers correctly earns $0.95$. We map the margin to a loss $l = (\rho - e)/(2\rho) \in [0,1]$ (for $\rho
+\ge 1/2$), so the null hypothesis $H_\tau: \pgr(\tau) < \rho$ is equivalent to $\E[l(\tau)] > \tfrac12$.
+
+\paragraph{Fixed-sequence Learn-then-Test.} Following LTT, we fix a grid of 1,000 thresholds in advance
+from quantiles of the \emph{training} scores, ordered $\tau_1 < \tau_2 < \dots < \tau_K$ from the
+threshold that escalates everything ($\pgr = 1$). We test $H_{\tau_1}, H_{\tau_2}, \dots$ in order on the
+calibration split and stop at the first p-value above $\delta$; $\taustar$ is the last threshold
+rejected.
+
+\paragraph{P-values from betting.} The WSR martingale reads the calibration losses in an order $\pi$ and
+bets against $H_\tau$: $K^{\pi}_t = \prod_{j \le t} \bigl(1 - \nu_j\,(l_{\pi(j)} - \tfrac12)\bigr)$, with a
+predictable plug-in bet $\nu_j \in [0, 1]$ computed from $l_{\pi(1)}, \dots, l_{\pi(j-1)}$. The standard
+p-value is $p^{\max} = 1/\max_{t \le n} K^\pi_t$, valid by Ville's inequality \citep{ville1939}, and it
+depends on $\pi$. Our \emph{seed-free} p-value uses the terminal wealth under $M = 50$ orderings fixed
+before seeing the data:
+\begin{equation}
+\bar E = \frac{1}{M}\sum_{m=1}^{M} K^{\pi_m}_n, \qquad p^{\mathrm{avg}} = \min\bigl(1, 1/\bar E\bigr).
+\label{eq:pavg}
+\end{equation}
+
+\begin{proposition}[Validity of the seed-free p-value]
+\label{prop:pvalue}
+If the calibration losses $l_1,\dots,l_n \in [0,1]$ are i.i.d.\ with mean $\mu \ge \tfrac12$ and the
+permutations $\pi_1, \dots, \pi_M$ are chosen independently of the data, then $\Pr(p^{\mathrm{avg}} \le
+\alpha) \le \alpha$ for every $\alpha \in (0,1]$.
+\end{proposition}
+
+\begin{proposition}[The promise is kept]
+\label{prop:fwer}
+If each $p_k$ satisfies $\Pr(p_k \le \alpha) \le \alpha$ whenever $H_{\tau_k}$ is true, and the grid is
+fixed before the calibration data are seen, the fixed-sequence procedure satisfies
+$\Pr\bigl(\pgr(\taustar) \ge \rho\bigr) \ge 1 - \delta$. No monotonicity of $\pgr$ in $\tau$ is needed.
+\end{proposition}
+
+Both follow from standard arguments (Markov's inequality applied to an average of e-values
+\citep{vovk2021evalues}, and the sequential structure of fixed-sequence testing); we state them because
+the seed-free construction is what makes our certificate reproducible, and give proofs in
+Appendix~\ref{app:proofs}. The guarantee concerns the population PGR, not the PGR on a finite test split,
+which can fall below $\rho$ by sampling noise even when the promise holds; and it is marginal over the
+query distribution of the calibration split, assuming future queries are exchangeable with it.
+
+\paragraph{Procedures compared.} On the same scores, grid and splits we compare: the \emph{test curve}
+(largest saving with test $\pgr \ge 95\%$; no guarantee); \emph{naive} (largest saving whose calibration
+PGR is at least $\rho$); fixed sequence with a one-sided 95\% \emph{paired bootstrap} bound (1,000
+resamples), with \emph{Hoeffding}'s inequality \citep{hoeffding1963}, with $p^{\max}$ for one shuffle
+seed (\emph{WSR, one order}), and with $p^{\mathrm{avg}}$ (\emph{seed-free}); \emph{Bonferroni} and
+\emph{Holm} \citep{holm1979} LTT with the seed-free p-values over all $K$ thresholds; \emph{CRC} on the
+harm loss $h_i(\tau) = \mathbf{1}\{\text{kept}, s_S = 0, s_L = 1\}$ with budget $(1-\rho)(\hat Q_L - \hat
+Q_S)$, which controls expected harm rather than the probability of breaking the promise; and the
+\emph{Clopper--Pearson gate} of \citet{uddin2026conformal}, which starts from keeping everything on $S$
+and returns the first threshold whose one-sided 95\% upper bound on $\Pr(s_S = 0, s_L = 1 \mid
+\text{kept})$ is at most $\alpha_v$, a different target from PGR.
+
+\paragraph{Evaluation.} Each procedure is evaluated (i) once on our fixed test split, with paired
+bootstrap confidence intervals; (ii) on random half/half re-splits of the 9,423 calibration and test
+questions by duplicate group, where a \emph{miss} is a held-out PGR below 95\% and we report exact
+(Clopper--Pearson) 95\% intervals for miss rates; and (iii) in simulation, where the population PGR is
+known (Appendix~\ref{app:details}). Re-splits halve a fixed pool rather than draw fresh data, so they are
+a stress test rather than an exact check of $\delta$.
+
+%=====================================================================================================
+\section{Results}
+\label{sec:results}
+
+\begin{table}[t]
+\centering\small
+\caption{Qwen3.5-4B vs GPT-4 on 4,707 held-out test questions, target $\pgr \ge 95\%$ with 95\%
+confidence. Rows above the line are certified on the calibration split and evaluated on test once; the
+last two have no guarantee. CIs are paired bootstrap intervals on the test split. The one-answer cascade
+is scored on the answer a user would receive. M2 charges the laptop (Section~\ref{sec:setup}).}
+\label{tab:main}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Router & Rule & $\taustar$ & To $L$ & Test PGR [95\% CI] & Saving M1 [95\% CI] & M2 \\
+\midrule
+Question only (BGE) & seed-free & 9.89 & 98.1\% & 98.6 [96.1, 101.0] & 2.1 [1.5, 2.7] & 2.0 \\
+Question only (TF-IDF) & seed-free & 24.74 & 93.6\% & 98.3 [95.6, 101.2] & 15.8 [14.2, 17.4] & 13.1 \\
+Question only (DeBERTa) & seed-free & $-20.99$ & 92.3\% & 97.4 [94.8, 100.0] & 19.4 [17.6, 21.3] & 16.2 \\
+Cascade, 1 answer & seed-free & 13.63 & 67.9\% & 98.4 [95.2, 101.6] & 29.5 [27.8, 31.5] & 23.3 \\
+Cascade, 3 answers & seed-free & 8.22 & 75.9\% & 102.8 [99.1, 107.0] & \textbf{41.3 [39.0, 43.5]} & \textbf{26.2} \\
+\midrule
+Cascade, 3 answers & naive & 29.32 & 42.9\% & 97.2 [91.9, 103.2] & 77.0 [75.4, 78.7] & 61.9 \\
+Cascade, 3 answers & test curve & -- & 39.5\% & 95.0 & 78.9 & 63.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/curves.pdf}
+\caption{(a) Test PGR against the share of questions sent to GPT-4, routing by score; the dot is the
+certified threshold. (b) ROC of each router's predicted gain $\hat\Delta$ for flagging questions Qwen
+answers wrongly (AUROC 0.646, 0.804 and 0.829). All curves use the same 0/1 test labels.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{The price of a guarantee}
+\label{sec:price}
+Table~\ref{tab:main} gives the headline result. The three-answer cascade certifies a 41.3\% reduction in
+API spend, and on test it keeps 102.8\% of GPT-4's quality advantage. The same router, with the
+threshold read off the test curve at exactly 95\% PGR, would be reported as saving 78.9\%. Choosing the
+threshold on calibration data from the point estimate alone gives 77.0\%; on our test split its PGR
+happened to be 97.2\%, but its confidence interval reaches down to 91.9\%, and on re-splits it misses the
+target 40\% of the time (Table~\ref{tab:bounds}). The gap between roughly 78\% and 41\% is the price of a
+guarantee in this setting, about as large as the certified saving itself.
+
+Our test split is one draw. Over 200 group re-splits of the calibration and test questions, the same
+procedure certifies \RSmean\% on average (median \RSmed\%, interquartile range \RSiqr) and keeps the
+promise in \RSkeep\% of them, so the single-split figure is on the low side of what the router typically
+certifies. We report both because a reader needs the spread, not just one number.
+
+The certificate is marginal: it holds for questions drawn like the calibration mixture, not for each part
+of it. At $\taustar$ the test PGR is 100.4\% on MMLU, 125.0\% on GSM8K and 100.0\% on Winogrande, but
+91.7\% on ARC-Challenge, a small source with a 4-point gap (Table~\ref{tab:sources} in
+Appendix~\ref{app:tables}).
+
+\subsection{Where the signal is}
+\label{sec:signal}
+When the two models are close, the question alone carries little information about which model will be
+right. As a detector of $S$'s mistakes, the BGE question-only router reaches an AUROC of 0.646 and
+certifies 2.1\%; the TF-IDF router reaches 0.710 and certifies 15.8\%; even on the test curve, with no
+guarantee, it saves 41.7\%. A fine-tuned DeBERTa-v3-base varies strongly with its seed: the three seeds reach
+validation AUROCs of 0.548, 0.541 and 0.634 and certify 0.4\%, 0.2\% and 19.4\%. The seed chosen by
+validation AUROC on held-out training data certifies 19.4\% at a test AUROC of 0.651; all three are
+reported in Table~\ref{tab:deberta}. Reading $S$'s own answers changes this: the three-answer cascade
+reaches an AUROC of 0.829 (0.801 on MMLU, 0.797 on ARC-Challenge, 0.770 on GSM8K, 0.648 on Winogrande)
+and certifies 41.3\%; one sampled answer already certifies 29.5\%. Adding the question embeddings to the
+cascade's features lowered the certified saving to 1.1--3.4\%, which we attribute to the trees fitting
+topic rather than confidence. The same pattern holds for a weaker small model: with Mixtral-8x7B against
+GPT-4 on RouterBench (a 23.1-point gap on the test split), the best question-only router, a two-head MLP,
+certifies 9.4\% (the simpler TF-IDF router of Table~\ref{tab:pairs} certifies 2.0\%) while a cascade
+that also reads a second small model's answer certifies 26.0\%.
+
+\subsection{Choosing the guarantee procedure}
+\label{sec:bound}
+
+\begin{table}[t]
+\centering\small
+\caption{The three-answer cascade under different threshold rules (\%). Left: chosen on the calibration
+split and evaluated once on our test split (one WSR order = seed 0). Right: random half/half re-splits of
+calibration and test questions by group: how often the held-out half falls below 95\% PGR (nominal
+$\delta = 5\%$) with an exact 95\% interval, and the mean API saving. Rules above the line: 200 re-splits;
+below: the first 100 (on which the seed-free bound missed 2\% at a mean saving of 50.8\%).}
+\label{tab:bounds}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Our test split} & \multicolumn{2}{c}{Re-splits} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Threshold rule & PGR & saving & miss [95\% CI] & saving \\
+\midrule
+Naive (no bound) & 97.2 & 77.0 & \textbf{40.0} [33.2, 47.1] & 76.6 \\
+Paired bootstrap & 100.0 & 65.8 & \textbf{7.5} [4.3, 12.1] & 65.9 \\
+Hoeffding & 100.3 & 4.6 & 0.0 [0.0, 1.8] & 3.6 \\
+WSR, one order & 100.9 & 53.9 & 4.0 [1.7, 7.7] & 56.9 \\
+WSR, seed-free (ours) & 102.8 & 41.3 & 2.0 [0.5, 5.0] & 51.5 \\
+\midrule
+Bonferroni LTT & 102.3 & 13.4 & 0.0 [0.0, 3.6] & 14.0 \\
+Holm LTT & 102.3 & 13.4 & 0.0 [0.0, 3.6] & 14.3 \\
+CRC (expected harm) & 103.1 & 39.6 & 0.0 [0.0, 3.6] & 37.8 \\
+Clopper--Pearson, $\alpha_v = 0.02$ & 99.7 & 73.7 & 5.0 [1.6, 11.3] & 47.1 \\
+Clopper--Pearson, $\alpha_v = 0.05$ & \textbf{83.5} & 83.3 & \textbf{100} [96.4, 100] & 83.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Bounds on the same fixed sequence.} Hoeffding's inequality is valid but ignores the small
+variance of the paired margin and keeps only 4.6\% of the saving. The naive rule misses in 40\% of
+re-splits. The paired bootstrap misses in 7.5\% of our 200 re-splits; on its own that interval still
+includes 5\%, but the excess is consistent across settings: 10 of 100 re-splits with DeepSeek as the
+frontier model (Section~\ref{sec:frontier2}), 10 and 5 of 50 on two further RouterBench pairs
+(Appendix~\ref{app:pairs}), 40 of 400 pooled (10.0\%, 95\% CI [7.2, 13.4]), and 8.9\% [7.2, 10.8] of 1,000
+simulated calibration draws with a 4-point gap, where the population is known (Table~\ref{tab:sim}).
+Both WSR variants stay within the nominal rate in every setting.
+
+\paragraph{Multiplicity corrections.} Bonferroni and Holm LTT use the same valid p-values but need $p \le
+\delta/K = 5\times 10^{-5}$ at each of $K = 1{,}000$ thresholds, a wealth of 20,000 instead of 20, and
+certify only 13--14\%. When a natural order exists, as it does for a single routing threshold, the fixed
+sequence spends the whole error budget along it and gives three times the saving with the same guarantee.
+
+\paragraph{Expected-value control.} CRC on the harm loss certified 39.6\% on our split and never missed on
+re-splits, at a mean saving of 37.8\% against our 50.8\%. Its guarantee is weaker in kind---it bounds
+expected harm over calibration draws---but its loss is stricter: it charges every kept question that only
+$L$ answers correctly and gives no credit for kept questions that only $S$ answers correctly, which the
+PGR margin~\eqref{eq:margin} does. Here the second effect dominates.
+
+\paragraph{A different target.} The Clopper--Pearson gate certifies 73.7\% at $\alpha_v = 0.02$ with a test
+PGR of 99.7\%, but it promises something else and is unstable: on re-splits it certified nothing in 35 of
+100 draws and about 72.5\% in the rest. A 2\% violation rate among the 51\% of questions kept on $S$
+allows about 1.0\% of all questions to be harmed; a 95\% PGR target allows $0.05 \times 7.4\% = 0.37\%$,
+about 2.8 times less. At $\alpha_v = 0.05$ the test PGR falls to 83.5\% and it misses the PGR target in
+every re-split; for every $\alpha_v$ from 0.005 to 0.0175 it escalates every question, because its search
+stops at the first threshold whose bound is met and small kept sets have wide bounds. When the promise is
+about quality relative to the frontier model, the target should be PGR; when it is about the risk an
+individual user faces on a kept question, the violation rate is the right one. Reporting a saving
+without saying which was certified makes the numbers incomparable.
+
+\subsection{Order dependence and a reproducible certificate}
+\label{sec:order}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\textwidth]{fig/seeds.pdf}
+\caption{Certified test saving of the three-answer cascade when a single WSR run reads the calibration
+data in the order given by each of 20 shuffle seeds; the dashed line is the seed-free bound.}
+\label{fig:seeds}
+\end{figure}
+
+A single WSR run reads the calibration questions in one random order, and the stop-at-first-failure rule
+is sensitive to exactly where the running wealth crosses $1/\delta$. Changing only the shuffle seed moved
+$\taustar$ between 8.11 and 16.72 and the certified test saving between 40.8\% and 74.9\%
+(Figure~\ref{fig:seeds}); every one of these thresholds kept test PGR at 99.7\% or above. Each seed gives
+a valid certificate if fixed in advance, but an author who tries several seeds and reports the best one has
+used the data to choose, and a reader cannot tell. Most of the variation comes from the running maximum,
+which rewards an ordering whose wealth spikes early. Using one ordering's \emph{terminal} wealth already
+narrows the range to 40.8--53.9\%, and 18 of the 20 seeds land on 40.8\% or 41.3\%. Averaging terminal
+wealth over orderings removes the rest: from $M = 20$ on the threshold no longer changes
+(Table~\ref{tab:M}). The price is conservatism: 41.3\% sits near the bottom of the single-seed range, and
+almost all of that cost is the switch from running to terminal wealth, not the averaging.
+
+\subsection{What else the saving depends on}
+\label{sec:depends}
+
+\begin{table}[t]
+\centering\small
+\begin{minipage}[t]{0.36\textwidth}\centering
+\caption{Certified test saving (\%) for different targets $\rho$ and error levels $\delta$. Every
+certified threshold kept test PGR $\ge \rho$.}
+\label{tab:promise}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+$\rho$ \textbackslash{} $\delta$ & 0.01 & 0.05 & 0.10 \\
+\midrule
+0.90 & 74.9 & 76.2 & 77.0 \\
+0.95 & 28.8 & 41.3 & 49.1 \\
+0.98 & 0.0 & 0.4 & 2.0 \\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.61\textwidth}\centering
+\caption{Refitting the cascade router. Certified test saving (\%) over ten refits each; test PGR was
+$\ge 98.6\%$ in every refit with early stopping.}
+\label{tab:refit}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Refit & mean (sd) & range \\
+\midrule
+Release fit (seed 42) & 41.3 & -- \\
+Seeds 0--9, full train & 47.6 (13.7) & 13.5--65.6 \\
+80\% group subsamples & 48.2 (4.6) & 39.6--54.0 \\
+No early stopping & 22.6 & -- \\
+Mean $\hat\Delta$ of seeds 0--9 & 57.8 & -- \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{table}
+
+\paragraph{The terms of the promise.} Relaxing the target from 95\% to 90\% of GPT-4's quality advantage
+raises the certified saving from 41.3\% to 76.2\%, close to what the test curve suggested for the
+stricter target; tightening it to 98\% leaves almost nothing (Table~\ref{tab:promise}). Promising quality
+per domain is far more expensive than on average: certifying a separate threshold for each source at
+$\delta/4$ keeps 32.1\% of MMLU's spend but certifies nothing for the other three, and the overall saving
+falls to 6.1\%.
+
+\paragraph{Calibration data.} Certifying on random subsamples of the calibration split
+(Figure~\ref{fig:sens}a), 250 to 1,000 questions certify less than 1\% on average; 2,000 certify 20.5\%
+with a standard deviation of 19.1 points; only the full 4,716 reach 41.3\%. No subsample's threshold
+missed the target on test. At a narrow quality gap the allowed harm, $(1-\rho)(Q_L - Q_S) = 0.37\%$ of
+questions, is small against the per-question swing of $\pm 0.95$ in the margin, so a guarantee needs
+thousands of questions answered by both models. Answering the calibration split with the frontier model
+costs \$6.46 at our reference price; at the certified saving the router repays it after about 11,300
+routed queries (17,800 under M2), not counting the cost of grading the answers.
+
+\paragraph{The router fit.} Table~\ref{tab:refit} refits the cascade. Changing only the random seed of the
+trees, which sets the internal validation split used for early stopping (on by default for more than
+10,000 rows), moved the certified saving between 13.5\% and 65.6\% with no loss of validity; all refits
+reach an AUROC of 0.822--0.833, so small differences in ranking near the threshold matter more than
+overall discrimination. The spread is not an artifact of our test split: over 100 re-splits, seed 0's fit
+certifies 62.7\% on average and seed 7's 38.2\%, both within the nominal miss rate (5\% and 1\%). Refits on 80\% subsamples of the training groups vary less (39.6--54.0\%).
+Without early stopping the trees overfit and certify 22.6\%. Averaging $\hat\Delta$ over the ten seeds
+certifies 57.8\% on our split (test PGR 100.6\%) and 57.0\% on average over 100 re-splits with a 3\% miss
+rate, against 50.8\% for the release fit. We found this after seeing the seed results, so we report it as
+an observation rather than our headline; it suggests that variance reduction in the router is worth as
+much as a tighter bound. A newer scikit-learn release also moved the release threshold from 8.22 to
+9.66; we pin scikit-learn 1.8.0.
+
+\paragraph{Shift in the query mixture.} Certifying on three sources and applying the threshold to the
+fourth gives thresholds between 8.11 and 16.72, or certifies nothing when MMLU is left out; in our data the
+transferred thresholds broke the promise only on ARC-Challenge, which also fails in distribution
+(Table~\ref{tab:loso}). We read this as no evidence of harm from this particular shift, not as robustness.
+
+\paragraph{Full cost and prices.} Under M2 the cascade saves 26.2\% [23.8, 28.4] instead of 41.3\%,
+because the laptop is charged for all three samples even on escalated questions; the figure depends on the
+prompt-processing speed (24.2\% at 100 tokens per second, 28.4\% at 400). Local answering stops
+paying once the frontier model costs less than 0.37 times our reference price (Figure~\ref{fig:sens}b).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/sensitivity.pdf}
+\caption{(a) Certified test saving when certifying on random subsamples of the calibration split (mean
+$\pm$ s.d.\ over 40 subsamples; full split once). (b) Saving under M2 as the frontier price is scaled
+relative to the reference; the dashed line marks break-even (0.37$\times$).}
+\label{fig:sens}
+\end{figure}
+
+\subsection{Two revisions after the first evaluation}
+\label{sec:revisions}
+
+\begin{table}[t]
+\centering\small
+\caption{The cascade router before and after two revisions made after our first evaluation (\%). Test
+split: certified once on calibration and evaluated on test. Refits: ten tree seeds (last row: five draws
+of the moved groups, each with its own seed). Re-splits: 100 group re-splits of the calibration and test
+questions; for the last row the moved training questions always stay in calibration.}
+\label{tab:revisions}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& & & \multicolumn{2}{c}{Test split} & Refits & Re-splits \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-6}\cmidrule(l){7-7}
+Router & Train & Calibration & PGR & saving & saving range & saving (miss) \\
+\midrule
+Release (Table~\ref{tab:main}) & 14,157 & 4,716 & 102.8 & 41.3 & 13.5--65.6 & 50.8 (2\%) \\
+Monotone & 14,157 & 4,716 & 102.0 & 59.0 & 50.1--61.5 & 63.2 (4\%) \\
+Monotone, half of train moved & 7,087 & 11,786 & 98.3 & 71.0 & 55.6--74.9 & \ALmean{} (\ALmiss) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Monotone constraints.} Running the live system exposed a failure that the aggregate numbers
+hide: the release router sent ``2 + 2'' to the frontier model. Among GSM8K test questions on which all
+three of Qwen's samples agree, it escalated 85--91\% of those with the shortest answers and almost none
+with the longest, because on the shortest, easiest problems GPT-4 was right slightly more often than Qwen
+(98.1\% against 97.7\% in the shortest fifth), a difference the trees learned and the cost-per-gain score
+then amplified. We therefore constrained the trees to be monotone in what the signals mean: higher
+agreement, log-probability, option probability or margin never raises the predicted gain, and more
+distinct answers or a longer answer never lowers it. The constrained router escalates 4\% of the
+shortest agreeing answers instead of 91\% and every GSM8K question whose samples disagree, its AUROC rises
+from 0.829 to 0.849, and it certifies 59.0\% on our split and 63.2\% on average over re-splits
+(Table~\ref{tab:revisions}). It is also far less sensitive to the tree seed (50.1--61.5\% across ten
+refits instead of 13.5--65.6\%), so averaging seeds no longer helps (58.6\%).
+
+\paragraph{Splitting labeled data between training and calibration.} With a good router, what limits the
+certificate is calibration size (Section~\ref{sec:depends}). Moving half of the training duplicate groups
+into calibration costs the router little (AUROC 0.849 to 0.844) and raises the certified saving to 71.0\%
+on our split, with a test PGR of 98.3\%; five further draws of the moved groups give 55.6--74.9\%
+(median 70.1\%), every one keeping test PGR at or above 96.9\%, and moving a quarter gives a similar median
+(70.8\%) with more spread. Over re-splits the reallocated router certifies \ALmean\% on average
+(interquartile range \ALiqr) with a miss rate of \ALmiss{} (95\% CI [2.2, 12.6], consistent with the nominal 5\%; the re-splits share the
+same moved block, so they are not independent). Its saving varies far less across re-splits (s.d.\ 1.1
+points, against 11.8 for the release router), because the larger calibration set pins the threshold down.
+
+Both revisions were chosen after we had seen test results for the release router, so we report them
+separately rather than replacing the headline. They are, however, the kind of change a deployment would
+make, and their benefit holds across refits and re-splits rather than on one split only.
+
+\subsection{A second, newer frontier model}
+\label{sec:frontier2}
+
+\begin{table}[t]
+\centering\small
+\caption{The same cascade (not retrained) against DeepSeek-V4.1-Flash in non-thinking mode on the same
+test questions (\%). Only the threshold is chosen again, on the calibration split labeled by DeepSeek.
+CIs: paired bootstrap on test; re-splits: 100, with exact 95\% intervals for the miss rate.}
+\label{tab:frontier2}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{Our test split} & \multicolumn{2}{c}{Re-splits} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Threshold rule & $\taustar$ & PGR [95\% CI] & saving [95\% CI] & miss [95\% CI] & saving \\
+\midrule
+Test curve & -- & 95.2 & 61.7 & -- & -- \\
+Naive & 15.49 & \textbf{94.2} [91.2, 96.9] & 62.8 [61.2, 64.4] & \textbf{46} [36.0, 56.3] & 60.0 \\
+Paired bootstrap & 9.33 & 95.6 & 49.2 & \textbf{10} [4.9, 17.6] & 43.0 \\
+Hoeffding & $-9.60$ & 99.6 & 4.2 & 0 [0.0, 3.6] & 3.6 \\
+Seed-free WSR & 8.22 & 97.5 [95.6, 99.6] & 35.2 [33.4, 37.0] & 0 [0.0, 3.6] & 33.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+GPT-4's answers are stored responses of an older model, read out differently from Qwen's. We therefore
+generated answers for all 9,423 calibration and test questions with DeepSeek-V4.1-Flash (open weights),
+through its API in non-thinking mode at temperature 0, with our prompts and graders, priced at its list
+price (\$0.30 and \$1.20 per million input and output tokens). It reaches 91.4\% against Qwen's 81.3\%, a
+10.2-point gap. We did \emph{not} retrain the router, whose $\hat\Delta$ was learned from GPT-4 labels;
+since it mostly predicts when Qwen is wrong, this tests how a certified router carries over when the
+frontier model behind it is replaced.
+
+Table~\ref{tab:frontier2} shows the same picture as Table~\ref{tab:main}: the test curve suggests 61.7\%,
+the certified threshold delivers 35.2\% at a test PGR of 97.5\%, the naive threshold misses on our split
+and in 46\% of re-splits, and the bootstrap misses in 10\%. The certified threshold happens to be the same
+grid point as for GPT-4: the seed-free p-value is 0.034 there and 0.064 at the next point, where a block
+of calibration questions with tied router scores enters. The certified saving is lower than against GPT-4
+although the same 75.9\% of questions is escalated, entirely because of cost weights: DeepSeek answers
+GSM8K in 70 output tokens on average against GPT-4's 175, which shrinks the share of spend on the source
+where the cascade keeps most questions local; weighted by GPT-4's token counts the same decisions save
+41.3\%. Per source, test PGR is 86.4\% on GSM8K and 90.0\% on ARC-Challenge, against 99.2\% on MMLU and
+108.3\% on Winogrande. The economics change most: DeepSeek's price is about a tenth of our reference, far
+below the 0.37$\times$ break-even, and under M2 the laptop cascade costs 3.9 times as much as sending
+every question to DeepSeek. The quality guarantee transfers; the economic case for local answering does
+not.
+
+%=====================================================================================================
+\section{Discussion}
+
+\paragraph{Why the price is high here.} The cost of a guarantee is governed by how much harm the promise
+allows relative to how noisy each question's contribution is. With a 7.4-point gap and $\rho = 0.95$ the
+router may harm only 0.37\% of questions on net, while each kept question moves the margin by up to
+$\pm0.95$. A procedure must see thousands of calibration questions before it can tell a safe threshold
+from an unsafe one, and any inefficiency---a multiplicity correction, Hoeffding's ignorance of variance,
+terminal instead of running wealth, a noisier router fit---shows up directly as lost saving. With a
+wider gap the same procedures lose much less (Table~\ref{tab:sim}). Strong small models make routing
+attractive and certification hard at the same time.
+
+\paragraph{What to certify.} PGR, an absolute accuracy floor and a violation rate among kept questions are
+all reasonable promises, but they are not interchangeable: on our data the same scores certify 41.3\%
+under one and 73.7\% under another, and the second allows almost three times the harm.
+
+\paragraph{Recommendations.} We suggest that routing papers report, alongside any curve: (1) the promised
+quantity, target and error level, whether the promise is per domain or on average, and whether the
+threshold saw the evaluation labels; (2) a saving certified on a split the threshold did not see, with the
+bound named and its spread over re-splits; (3) for sequential bounds, how data order was handled; (4) the
+calibration size, how labeled data were split between training and calibration, and what labeling cost; (5) the spread over router refits; (6) savings under a cost
+model that charges local compute, with prices stated; and (7) library versions.
+
+\paragraph{Limitations.} We use one small model against two frontier models, with two weaker small models
+as a check; GPT-4's answers are stored responses of an older model, and the router was trained on GPT-4
+labels only. The benchmarks are multiple choice and short-answer arithmetic with 0/1 labels; open-ended
+generation, where routing is most used and grading is itself uncertain, is outside the certificate. The
+guarantee is marginal over questions drawn like the calibration set and assumes exchangeability; it does
+not hold per source. Re-splits halve a fixed pool, and the simulations use synthetic score distributions.
+The M2 cost model rests on stated assumptions about hardware price, lifetime, usage and power.
+Benchmark questions may appear in the models' training data.
+
+\section{Conclusion}
+Between a strong laptop model and a frontier model only 7.4 points better, a router that reads the small
+model's confidence keeps a 95\% PGR promise and cuts API spend by 41.3\% on our split and about 51\% on
+average, roughly half to two-thirds of what the same router seems to save when its threshold is read off
+the test curve. The difference is not a flaw of the router; it is what a guarantee costs, and it moves
+with the promise, the calibration data, the router fit and prices. Making that cost visible, and the
+certificate reproducible, is a small change to how routing results are reported.
+
+\section*{Broader Impact Statement}
+Routing with a guarantee lets organizations answer routine queries on their own hardware while bounding the
+quality they give up. Its main risk is misplaced trust: the promise is marginal and holds only for
+queries like the calibration data, and we show it can fail on individual sources and under a change of
+the query mix. Deployments should state the terms of the promise to their users and recertify when
+traffic changes.
+
+% \section*{Acknowledgments}
+
+\bibliography{refs}
+\bibliographystyle{tmlr}
+
+\appendix
+
+\section{Proofs}
+\label{app:proofs}
+
+\begin{proof}[Proof of Proposition~\ref{prop:pvalue}]
+Fix one ordering $\pi$ and write $x_j = l_{\pi(j)}$ and $\mathcal{F}_{j}$ for the $\sigma$-algebra
+generated by $x_1, \dots, x_j$. Because $\pi$ is chosen independently of the data, $x_1, \dots, x_n$ are
+i.i.d.\ with mean $\mu \ge \tfrac12$. The bet $\nu_j \in [0,1]$ is $\mathcal{F}_{j-1}$-measurable and
+$x_j - \tfrac12 \in [-\tfrac12, \tfrac12]$, so every factor $1 - \nu_j(x_j - \tfrac12)$ is non-negative,
+and
+\[
+\E\bigl[K^\pi_j \mid \mathcal{F}_{j-1}\bigr] = K^\pi_{j-1}\bigl(1 - \nu_j(\mu - \tfrac12)\bigr) \le K^\pi_{j-1}.
+\]
+Hence $K^\pi_t$ is a non-negative supermartingale with $K^\pi_0 = 1$ and $\E[K^\pi_n] \le 1$: the terminal
+wealth is an e-value. This holds for each of $\pi_1,\dots,\pi_M$, so by linearity $\E[\bar E] \le 1$; the
+$K^{\pi_m}_n$ need not be independent. By Markov's inequality, for $\alpha \in (0,1]$,
+$\Pr(p^{\mathrm{avg}} \le \alpha) = \Pr(\bar E \ge 1/\alpha) \le \alpha\, \E[\bar E] \le \alpha$. The same
+argument with Ville's inequality, $\Pr(\max_t K^\pi_t \ge 1/\alpha) \le \alpha$, gives the validity of
+$p^{\max}$ for a single ordering.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:fwer}]
+The grid is fixed before the calibration data are seen, so the set of true nulls $\mathcal{T} = \{k :
+\pgr(\tau_k) < \rho\}$ is deterministic. If $\mathcal{T}$ is empty, every threshold keeps the promise.
+Otherwise let $k_0 = \min \mathcal{T}$. The procedure rejects $H_{\tau_k}$ only if it has rejected
+$H_{\tau_1}, \dots, H_{\tau_{k-1}}$, so rejecting any true null requires rejecting $H_{\tau_{k_0}}$, which
+happens only if $p_{k_0} \le \delta$. Hence the probability that some true null is rejected is at most
+$\Pr(p_{k_0} \le \delta) \le \delta$. On the complementary event every rejected hypothesis is false; in
+particular $\taustar$, the last rejected threshold (or $\tau_1$, for which $\pgr = 1$), satisfies
+$\pgr(\taustar) \ge \rho$. Only the order of testing is used, not any monotonicity of $\pgr$ in $\tau$.
+\end{proof}
+
+\begin{remark}
+The proofs assume calibration questions are i.i.d.\ from the deployment distribution. Our splits are
+drawn at random by duplicate group, which makes questions exchangeable at the group level but not
+strictly independent; the re-splits in Section~\ref{sec:bound} are an empirical check of the consequences.
+\end{remark}
+
+\section{Experimental details}
+\label{app:details}
+
+\paragraph{Re-splits.} The 9,423 calibration and test questions were pooled and split in half at random by
+duplicate group (seeds $0, 1, \dots$). For each split every rule chose $\taustar$ on one half using the
+same training-quantile grid, and PGR and API saving were measured on the other half.
+
+\paragraph{Simulation.} Each draw has 2,000 calibration questions; the population has 200,000. In the
+4-point scenario $S$ is right with probability 0.80, $L$ is always right when $S$ is and otherwise right
+with probability 0.2, and the router score is $s_L - s_S$ plus Gaussian noise ($\sigma = 0.5$). In the
+25-point scenario $S$ is right with probability 0.6, $L$ with 0.85 overall, and $\sigma = 0.7$. The
+threshold grid comes from a separate draw of 5,000 questions.
+
+\paragraph{Calibration size.} For $n \in \{250, 500, 1000, 2000\}$ we drew 40 random subsamples of the
+calibration split (seeds 0--39), certified on each with the seed-free bound and the same grid, and
+evaluated on the full test split.
+
+\paragraph{Router refits.} Seeds 0--9 refit the release configuration on the full training split; the
+subsample refits use seed 42 on 80\% of the training duplicate groups drawn without replacement (seeds
+2000--2009). Bootstrap resamples with replacement are not reported in the main text: duplicated rows leak
+into the early-stopping validation split, the trees overfit as without early stopping, and the certified
+saving falls to 1.8--20.4\%.
+
+\paragraph{TF-IDF router.} Word 1--2-grams (min.\ document frequency 2, up to 200,000 features) and
+character 3--5-grams within word boundaries (min.\ frequency 3, up to 300,000), sublinear term
+frequency, plus source indicators; multinomial logistic regression on the gap class $\{-1, 0, 1\}$ with
+$\hat\Delta = P(1) - P(-1)$; $C = 0.1$, chosen from $\{0.003, \dots, 0.3\}$ by AUROC on a
+group-held-out 20\% of the training split.
+
+\paragraph{Fine-tuned question-only router.} DeBERTa-v3-base, three-way classification of the gap
+$s_L - s_S$ with class weights, input the source tag and question text truncated to 256 tokens, AdamW
+(learning rate $2\times10^{-5}$, weight decay 0.01, 6\% warm-up, linear decay), batch size 32, three
+epochs with the epoch chosen by validation AUROC on 10\% of the training groups, mixed precision on one
+T4 GPU; $\hat\Delta = P(+1) - P(-1)$. The seed used in Table~\ref{tab:main} was chosen by validation
+AUROC (flagging questions where only $L$ is right) on held-out training data, never on calibration or test
+data; Table~\ref{tab:deberta} reports every seed.
+
+\begin{table}[h]
+\centering\small
+\caption{All three fine-tuned DeBERTa-v3-base question-only routers. Validation: 10\% of training groups
+held out from fine-tuning. Certified with the seed-free bound on the calibration split and evaluated once
+on test (\%).}
+\label{tab:deberta}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Seed & Validation AUROC & Test AUROC & Test PGR & Certified saving \\
+\midrule
+0 & 0.548 & 0.547 & 99.4 & 0.4 \\
+1 & 0.541 & 0.534 & 100.3 & 0.2 \\
+2 (used) & \textbf{0.634} & 0.651 & 97.4 & 19.4 \\
+Mean of $\hat\Delta$ over seeds & -- & 0.574 & 100.3 & 0.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Prices.} M1 price ratios keep the input price at \$3 per million tokens and set the output
+price to 1, 3, 5 or 8 times it (saving 35.1\%, 39.2\%, 41.3\% and 43.1\%); the router and threshold are
+unchanged. M2 price scaling multiplies both frontier prices by the same factor and keeps the laptop's cost
+fixed.
+
+\paragraph{DeepSeek run.} \texttt{deepseek-flash} (DeepSeek-V4.1-Flash), thinking disabled, temperature
+0, one sample, maximum 512 output tokens, the same per-source prompts as the small model; 9,423 answers, no
+API errors, every multiple-choice answer parsed. Mean 122 input and 23 output tokens per question.
+
+\paragraph{Live system.} We serve the certified router on a 16\,GB MacBook with the 4-bit model. One local
+server runs the small model, computes the confidence signals with the offline code, applies the stored
+router and threshold, and streams the answer to a web page that shows the evidence behind each decision.
+Replaying 200 held-out test questions reproduced the offline routing decisions in all 200 cases; the
+routing decision takes 5.4\,ms at the 99th percentile. The deployed frontier model (Gemini 3 Flash) is
+not the one we certified against, so the live system illustrates the router but does not inherit the
+guarantee.
+
+\section{Additional tables}
+\label{app:tables}
+
+\begin{table}[h]
+\centering\small
+\caption{The certified three-answer cascade ($\taustar = 8.2187$) on each test source (\%).}
+\label{tab:sources}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Source & $n$ & $Q_S$ & $Q_L$ & To $L$ & PGR & Saving \\
+\midrule
+MMLU & 2,672 & 74.8 & 85.1 & 83.9 & 100.4 & 19.1 \\
+GSM8K & 1,490 & 92.3 & 95.0 & 58.2 & 125.0 & 47.0 \\
+ARC-Challenge & 292 & 94.2 & 98.3 & 73.6 & \textbf{91.7} & 34.0 \\
+Winogrande & 253 & 69.6 & 79.1 & 98.4 & 100.0 & 1.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Simulation: how often $\taustar$ chosen on a calibration draw ($n=2{,}000$) misses $\pgr \ge 95\%$
+on the population, over 1,000 draws ($\delta = 0.05$), and the mean share of questions kept on $S$ (\%).
+4-point gap: $Q_S=0.80$, $Q_L=0.84$; 25-point gap: $Q_S=0.60$, $Q_L=0.85$.}
+\label{tab:sim}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{4-point gap} & \multicolumn{2}{c}{25-point gap} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Threshold rule & miss [95\% CI] & kept & miss [95\% CI] & kept \\
+\midrule
+Naive (no bound) & 49.9 [46.8, 53.0] & 61.2 & 38.3 [35.3, 41.4] & 51.3 \\
+Paired bootstrap & \textbf{8.9} [7.2, 10.8] & 46.3 & 2.3 [1.5, 3.4] & 46.3 \\
+Hoeffding & 0.0 [0.0, 0.4] & 0.0 & 0.0 [0.0, 0.4] & 27.9 \\
+WSR, one order & 0.0 [0.0, 0.4] & 0.0 & 1.3 [0.7, 2.2] & 44.8 \\
+WSR, seed-free & 0.0 [0.0, 0.4] & 0.0 & 0.3 [0.1, 0.9] & 43.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Seed-free threshold and certified test saving against the number of orderings $M$ (test PGR
+102.8\% throughout).}
+\label{tab:M}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+$M$ & 1 & 5 & 10 & 20 & 50 & 200 \\
+\midrule
+$\taustar$ & 8.11 & 8.22 & 8.11 & 8.22 & 8.22 & 8.22 \\
+Saving (\%) & 40.8 & 41.3 & 40.8 & 41.3 & 41.3 & 41.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Leave-one-source-out: the threshold is certified on the calibration questions of three sources
+and applied to the test questions of the fourth (held out) and of the other three (\%).}
+\label{tab:loso}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Held-out source & $\taustar$ & Held-out PGR & Held-out saving & Others' PGR \\
+\midrule
+ARC-Challenge & 8.22 & \textbf{91.7} & 34.0 & 103.2 \\
+GSM8K & 16.72 & 112.5 & 85.7 & 98.1 \\
+MMLU & none & 100.0 & 0.0 & 100.0 \\
+Winogrande & 8.11 & 100.0 & 1.6 & 103.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Other model pairs}
+\label{app:pairs}
+
+To check that the reporting pattern is not specific to Qwen, we repeated the threshold comparison on two
+RouterBench pairs with GPT-4 as $L$, on the four headline sources and RouterBench's frozen splits (test $n
+= 4{,}845$). RouterBench stores neither log-probabilities nor several samples, so the router is
+question-only: TF-IDF word and character n-grams with a ridge regression on the quality gap, scored per
+predicted dollar. Savings are therefore small, but Table~\ref{tab:pairs} shows the same pattern as
+Table~\ref{tab:bounds}: the naive threshold falls below 95\% PGR on both test splits and in 44--52\% of 50
+re-splits, the bootstrap in 10--20\%, a single WSR order in 4--10\%, and the seed-free bound never.
+
+\begin{table}[h]
+\centering\small
+\caption{Question-only routers on two further pairs (\%). ``Test curve'' is the largest saving at
+$\pgr \ge 95\%$ read off the test split; PGR values below 95 miss the target.}
+\label{tab:pairs}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+& & & \multicolumn{4}{c}{Our test split: saving (PGR)} & \multicolumn{4}{c}{Misses in 50 re-splits} \\
+\cmidrule(lr){4-7}\cmidrule(l){8-11}
+$S$ & $Q_S$ & $Q_L$ & Test curve & Naive & Bootstrap & Seed-free & Naive & Boot. & WSR & Seed-free \\
+\midrule
+Mixtral-8x7B & 63.2 & 86.2 & 3.4 & 6.1 (93.6) & 3.2 (95.3) & 2.0 (97.3) & 44\% & 20\% & 10\% & 0\% \\
+Yi-34B & 66.3 & 86.2 & 1.6 & 2.6 (93.9) & 1.7 (94.9) & 1.1 (96.2) & 52\% & 10\% & 4\% & 0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
